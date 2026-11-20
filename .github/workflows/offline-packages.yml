@@ -43,12 +43,8 @@ jobs:
           - { os: ubuntu-24.04-arm, target: linux-arm64 }
           - { os: macos-latest, target: macos-arm64 }
     runs-on: ${{ matrix.os }}
+    # Testschritte laufen mit gesperrtem Internet-Zugang für Python (env je Schritt)
     env:
-      # Internet für Python simulieren: kein Paket-Index, Proxy ins Leere
-      PIP_NO_INDEX: "1"
-      HTTP_PROXY: http://127.0.0.1:9
-      HTTPS_PROXY: http://127.0.0.1:9
-      NO_PROXY: localhost,127.0.0.1
       NO_BROWSER: "1"
     steps:
       - uses: actions/download-artifact@v4
@@ -64,14 +60,29 @@ jobs:
 
       - name: Smoke-Test (Windows)
         if: runner.os == 'Windows'
+        env:
+          PIP_NO_INDEX: "1"
+          HTTP_PROXY: http://127.0.0.1:9
+          HTTPS_PROXY: http://127.0.0.1:9
+          NO_PROXY: localhost,127.0.0.1
         shell: cmd
         run: pdf2md\python\python.exe pdf2md\tests\smoke_test.py
       - name: Smoke-Test (Linux/macOS)
         if: runner.os != 'Windows'
+        env:
+          PIP_NO_INDEX: "1"
+          HTTP_PROXY: http://127.0.0.1:9
+          HTTPS_PROXY: http://127.0.0.1:9
+          NO_PROXY: localhost,127.0.0.1
         run: pdf2md/python/bin/python3 pdf2md/tests/smoke_test.py
 
       - name: Webserver über Startskript testen (Windows)
         if: runner.os == 'Windows'
+        env:
+          PIP_NO_INDEX: "1"
+          HTTP_PROXY: http://127.0.0.1:9
+          HTTPS_PROXY: http://127.0.0.1:9
+          NO_PROXY: localhost,127.0.0.1
         shell: pwsh
         run: |
           $env:PORT = "8000"
@@ -84,6 +95,11 @@ jobs:
           Write-Host "Webserver OK"
       - name: Webserver über Startskript testen (Linux/macOS)
         if: runner.os != 'Windows'
+        env:
+          PIP_NO_INDEX: "1"
+          HTTP_PROXY: http://127.0.0.1:9
+          HTTPS_PROXY: http://127.0.0.1:9
+          NO_PROXY: localhost,127.0.0.1
         run: |
           PORT=8000 ./pdf2md/start.sh > server.log 2>&1 &
           for i in $(seq 60); do curl -sf http://127.0.0.1:8000/healthz && break; sleep 2; done
