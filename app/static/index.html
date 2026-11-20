@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PDF → Markdown</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%232563eb'/><text x='16' y='22' font-size='14' font-family='sans-serif' font-weight='700' text-anchor='middle' fill='white'>MD</text></svg>">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>PDF <span class="arrow">→</span> Markdown</h1>
+  <p class="sub">PDFs (inkl. Bilder, Tabellen und gescannter Seiten) in Markdown für lokale LLMs umwandeln.</p>
+</header>
+
+<main>
+  <section class="card">
+    <label id="drop" class="drop" for="file">
+      <input id="file" type="file" accept="application/pdf,.pdf" multiple hidden>
+      <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4m0 0-4 4m4-4 4 4"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+      <strong>PDF-Dateien hierher ziehen</strong>
+      <span>oder klicken zum Auswählen – mehrere Dateien möglich</span>
+    </label>
+    <ul id="filelist" class="filelist"></ul>
+
+    <details class="options" open>
+      <summary>Optionen</summary>
+      <div class="grid">
+        <label>Bilder
+          <select id="image_mode">
+            <option value="files">Als Dateien (ZIP mit images/-Ordner)</option>
+            <option value="embed">In Markdown einbetten (Base64)</option>
+            <option value="none">Weglassen</option>
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" id="ocr" checked> <span>OCR für gescannte Seiten und Text in Bildern</span></label>
+        <label class="check"><input type="checkbox" id="strip_header_footer"> Kopf- und Fußzeilen entfernen</label>
+        <label class="check"><input type="checkbox" id="page_separators"> Seitentrenner einfügen</label>
+        <label class="check"><input type="checkbox" id="describe_images"> <span>Bilder per lokalem Vision-Modell beschreiben (z.B. Ollama) <small id="vision_info"></small></span></label>
+      </div>
+    </details>
+
+    <button id="convert" class="primary" disabled>Umwandeln</button>
+    <p id="status" class="status" role="status"></p>
+  </section>
+
+  <section id="results"></section>
+</main>
+
+<footer>Läuft komplett lokal – keine Daten verlassen deinen Rechner.</footer>
+
+<template id="doc-tpl">
+  <article class="card doc">
+    <div class="doc-head">
+      <div>
+        <h2 class="doc-title"></h2>
+        <p class="meta"></p>
+      </div>
+      <div class="actions">
+        <button class="copy">Kopieren</button>
+        <a class="btn dl-md">.md</a>
+        <a class="btn dl-zip">.zip (mit Bildern)</a>
+      </div>
+    </div>
+    <ul class="warnings"></ul>
+    <div class="tabs" role="tablist">
+      <button class="tab active" data-view="preview">Vorschau</button>
+      <button class="tab" data-view="raw">Markdown</button>
+    </div>
+    <div class="view preview md-body"></div>
+    <pre class="view raw" hidden></pre>
+  </article>
+</template>
+
+<script src="vendor/marked.min.js"></script>
+<script src="vendor/purify.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
