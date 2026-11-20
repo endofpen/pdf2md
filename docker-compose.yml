@@ -1,6 +1,7 @@
 services:
   pdf2md:
     build: .
+    image: pdf2md:latest
     container_name: pdf2md
     ports:
       - "8000:8000"

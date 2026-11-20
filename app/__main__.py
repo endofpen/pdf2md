@@ -13,7 +13,7 @@ def main() -> None:
     url = f"http://{'localhost' if host in ('0.0.0.0', '127.0.0.1') else host}:{port}"
     if os.getenv("NO_BROWSER", "") == "":
         threading.Timer(1.5, lambda: webbrowser.open(url)).start()
-    print(f"\n  PDF → Markdown läuft auf {url}  (Beenden mit Strg+C)\n")
+    print(f"\n  PDF → Markdown läuft auf {url}  (Beenden mit Strg+C)\n", flush=True)
     uvicorn.run("app.main:app", host=host, port=port, log_level="warning")
 
 

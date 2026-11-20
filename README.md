@@ -13,11 +13,18 @@ Lokale Web-App, die PDF-Dateien in sauberes **Markdown** umwandelt – ideal, um
 - **Bildbeschreibungen per lokalem Vision-Modell** (optional): Ein Modell wie `qwen2.5vl` oder `llava`
   beschreibt jedes Bild als Text – so „sieht“ auch ein reines Text-LLM, was auf Diagrammen und Fotos ist
 - Mehrere PDFs auf einmal, Vorschau, Kopieren, Download als `.md` oder `.zip`
-- Läuft **komplett lokal** – keine Daten verlassen deinen Rechner
+- Läuft **komplett lokal und offline** – keine Daten verlassen deinen Rechner
 
 ## Starten
 
-### Variante 1: Doppelklick (Python 3.10+ erforderlich)
+### Ohne Internet (Offline-Paket) – empfohlen
+
+Unter **Releases** gibt es fertige Pakete für Windows, Linux und macOS, die ein portables
+Python und alle Abhängigkeiten enthalten. Herunterladen, auf den Offline-Rechner kopieren,
+entpacken, `start.bat` bzw. `./start.sh` starten – fertig. Kein Internet, keine Installation,
+kein Python nötig. Details: **[OFFLINE.md](OFFLINE.md)**.
+
+### Variante 1: Doppelklick (Python 3.10+ und Internet beim ersten Start erforderlich)
 
 | System | Start |
 |---|---|

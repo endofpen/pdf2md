@@ -1,0 +1,128 @@
+name: Offline-Pakete
+
+# Baut Offline-Pakete (portables Python + alle Abhängigkeiten) für Windows, Linux und macOS,
+# testet sie auf echten Runnern ohne Paket-Index/Internet und hängt sie bei Tags (v*) an ein Release.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Offline-Pakete bauen
+        run: python scripts/build_offline.py --docker
+      - uses: actions/upload-artifact@v4
+        with: { name: windows-x64, path: dist/pdf2md-offline-windows-x64.zip, compression-level: 0 }
+      - uses: actions/upload-artifact@v4
+        with: { name: linux-x64, path: dist/pdf2md-offline-linux-x64.tar.gz, compression-level: 0 }
+      - uses: actions/upload-artifact@v4
+        with: { name: linux-arm64, path: dist/pdf2md-offline-linux-arm64.tar.gz, compression-level: 0 }
+      - uses: actions/upload-artifact@v4
+        with: { name: macos-arm64, path: dist/pdf2md-offline-macos-arm64.tar.gz, compression-level: 0 }
+      - uses: actions/upload-artifact@v4
+        with: { name: docker, path: dist/pdf2md-docker-image.tar.gz, compression-level: 0 }
+
+  test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, target: windows-x64 }
+          - { os: ubuntu-latest, target: linux-x64 }
+          - { os: ubuntu-24.04-arm, target: linux-arm64 }
+          - { os: macos-latest, target: macos-arm64 }
+    runs-on: ${{ matrix.os }}
+    env:
+      # Internet für Python simulieren: kein Paket-Index, Proxy ins Leere
+      PIP_NO_INDEX: "1"
+      HTTP_PROXY: http://127.0.0.1:9
+      HTTPS_PROXY: http://127.0.0.1:9
+      NO_PROXY: localhost,127.0.0.1
+      NO_BROWSER: "1"
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: "${{ matrix.target }}" }
+
+      - name: Entpacken (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Expand-Archive pdf2md-offline-windows-x64.zip -DestinationPath .
+      - name: Entpacken (Linux/macOS)
+        if: runner.os != 'Windows'
+        run: tar xzf pdf2md-offline-*.tar.gz
+
+      - name: Smoke-Test (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: pdf2md\python\python.exe pdf2md\tests\smoke_test.py
+      - name: Smoke-Test (Linux/macOS)
+        if: runner.os != 'Windows'
+        run: pdf2md/python/bin/python3 pdf2md/tests/smoke_test.py
+
+      - name: Webserver über Startskript testen (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:PORT = "8000"
+          Start-Process -FilePath cmd.exe -ArgumentList "/c", "pdf2md\start.bat < NUL > server.log 2>&1" -WindowStyle Hidden
+          for ($i = 0; $i -lt 60; $i++) { try { Invoke-WebRequest http://127.0.0.1:8000/healthz -UseBasicParsing | Out-Null; break } catch { Start-Sleep 2 } }
+          curl.exe -sf -F "files=@pdf2md/tests/sample.pdf" http://127.0.0.1:8000/api/convert -o result.json
+          Get-Content server.log
+          $r = Get-Content result.json -Raw -Encoding utf8 | ConvertFrom-Json
+          if ($r.documents[0].error -or -not $r.documents[0].markdown.Contains("Gescannter Vertrag")) { Write-Error "Konvertierung fehlgeschlagen"; exit 1 }
+          Write-Host "Webserver OK"
+      - name: Webserver über Startskript testen (Linux/macOS)
+        if: runner.os != 'Windows'
+        run: |
+          PORT=8000 ./pdf2md/start.sh > server.log 2>&1 &
+          for i in $(seq 60); do curl -sf http://127.0.0.1:8000/healthz && break; sleep 2; done
+          curl -sf -F files=@pdf2md/tests/sample.pdf http://127.0.0.1:8000/api/convert -o result.json
+          cat server.log
+          grep -q "Gescannter Vertrag" result.json && echo "Webserver OK"
+
+  docker-test:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: tests }
+      - uses: actions/download-artifact@v4
+        with: { name: docker }
+      - name: Image laden und ohne Netzwerk testen
+        run: |
+          docker load -i pdf2md-docker-image.tar.gz
+          docker run --rm --network none -v "$PWD/tests:/srv/tests:ro" pdf2md:latest python tests/smoke_test.py
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, docker-test]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          body: |
+            ## Offline-Pakete – laufen ohne Internet und ohne installiertes Python
+
+            | Datei | System | Start |
+            |---|---|---|
+            | `pdf2md-offline-windows-x64.zip` | Windows 10/11 (64 Bit) | entpacken → `start.bat` doppelklicken |
+            | `pdf2md-offline-linux-x64.tar.gz` | Linux (x86_64) | `tar xzf …` → `./pdf2md/start.sh` |
+            | `pdf2md-offline-linux-arm64.tar.gz` | Linux (ARM64) | `tar xzf …` → `./pdf2md/start.sh` |
+            | `pdf2md-offline-macos-arm64.tar.gz` | macOS (Apple Silicon) | `tar xzf …` → `./pdf2md/start.sh` |
+            | `pdf2md-docker-image.tar.gz` | Docker | `docker load -i …` → `docker run -p 8000:8000 pdf2md:latest` |
+
+            Danach http://localhost:8000 öffnen. Details: siehe OFFLINE.md.
