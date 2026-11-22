@@ -1,3 +1,4 @@
+"use strict";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const store = {
@@ -13,18 +14,45 @@ let scanTimer = null;
 let lastScan = null;
 
 const btn = $("#convert");
-const statusEl = $("#status");
 const STATUS = {
-  pending: ["Wartet", "·"], running: ["Läuft", "⟳"], done: ["Fertig", "✓"],
-  error: ["Fehler", "✗"], skipped: ["Übersprungen", "–"], cancelled: ["Abgebrochen", "■"],
+  pending: { label: "Wartend", icon: "clock" },
+  running: { label: "Läuft", icon: "loader" },
+  done: { label: "Fertig", icon: "check" },
+  error: { label: "Fehler", icon: "alert" },
+  skipped: { label: "Übersprungen", icon: "skip" },
+  cancelled: { label: "Abgebrochen", icon: "stop" },
 };
 const OPTION_IDS = ["image_mode", "table_format", "front_matter", "page_markers", "chunks", "chunk_size", "ocr", "strip_header_footer", "describe_images"];
+const EXT_TYPE = {};
 
-function setStatus(text, busy = false) {
-  statusEl.textContent = text;
-  statusEl.classList.toggle("busy", busy);
+// ------------------------------------------------------------------ Helfer
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const icon = (name, cls = "ic") => `<svg class="${cls}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+const fmtSize = b => b < 1024 * 1024 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / 1048576).toFixed(1)} MB`;
+const fmtDate = s => {
+  const d = new Date(s);
+  if (isNaN(d)) return s;
+  const today = new Date();
+  const time = d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+  return d.toDateString() === today.toDateString() ? `Heute, ${time}` : `${d.toLocaleDateString("de-DE")}, ${time}`;
+};
+const typeOf = name => EXT_TYPE["." + String(name).split(".").pop().toLowerCase()] || "pdf";
+const typeIcon = name => { const t = typeOf(name); return `<span class="ftype ${t}">${icon(t)}</span>`; };
+const pill = status => { const s = STATUS[status] || { label: status, icon: "skip" }; return `<span class="pill ${status}">${icon(s.icon)}${s.label}</span>`; };
+
+function setStatus(text, isError = false) {
+  const el = $("#status");
+  el.textContent = text;
+  el.classList.toggle("err", isError);
 }
-function esc(s) { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; }
+let toastTimer;
+function toast(text) {
+  const t = $("#toast");
+  t.textContent = text;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.hidden = true), 2200);
+}
 async function api(url, opts) {
   const res = await fetch(url, opts);
   const isJson = (res.headers.get("content-type") || "").includes("json");
@@ -36,16 +64,21 @@ async function api(url, opts) {
 // ------------------------------------------------------------------ Start
 async function init() {
   try { info = await api("api/info"); } catch {}
+  for (const t of info.file_types) for (const e of t.extensions) EXT_TYPE[e] = t.id;
   const exts = info.file_types.flatMap(t => t.extensions);
   $("#file").accept = exts.join(",");
-  $("#accepted").textContent = "Unterstützt: " + exts.join(", ");
-  $("#vision_info").textContent = info.vision ? `(${info.vision.model} via ${info.vision.api})` : "";
+  $("#accepted").textContent = info.file_types.map(t => t.label).join(", ") + ` · max. ${info.max_upload_mb || 200} MB pro Datei`;
+  if (info.vision) $("#vision_info").textContent = `${info.vision.model} via ${info.vision.api === "ollama" ? "Ollama" : "OpenAI-API"}`;
 
   const savedTypes = store.get("types", ["pdf", "word", "powerpoint"]);
   $("#types").innerHTML = info.file_types.map(t => `
-    <label class="chip"><input type="checkbox" value="${t.id}" ${savedTypes.includes(t.id) ? "checked" : ""}>
-    <span>${esc(t.label)} <small>${esc(t.extensions.join(" "))}</small></span></label>`).join("");
-  $$("#types input").forEach(i => i.onchange = () => { store.set("types", selectedTypes()); scheduleScan(); });
+    <label class="type-card">
+      <input type="checkbox" value="${t.id}" ${savedTypes.includes(t.id) ? "checked" : ""}>
+      <span class="ftype ${t.id}">${icon(t.id)}</span>
+      <span class="t-text"><span class="t-label">${esc(t.label)}</span><span class="t-ext">${esc(t.extensions.join(" "))}</span></span>
+      <span class="t-check">${icon("check")}</span>
+    </label>`).join("");
+  $$("#types input").forEach(i => i.onchange = () => { store.set("types", selectedTypes()); scheduleScan(0); });
 
   $("#folder-path").value = store.get("folder", "");
   if (!info.folder_mode) {
@@ -53,7 +86,6 @@ async function init() {
     $("#folder-path").disabled = $("#browse").disabled = true;
   }
 
-  // Optionen merken
   const saved = store.get("options", {});
   for (const id of OPTION_IDS) {
     const el = $("#" + id);
@@ -65,9 +97,8 @@ async function init() {
   syncChunkField();
 
   setMode(store.get("mode", "upload"));
-  loadHistory();
-  // laufenden Job nach Neuladen weiterverfolgen
-  const running = (await api("api/jobs").catch(() => [])).find(j => j.state === "running" || j.state === "queued");
+  const jobs = await loadHistory();
+  const running = jobs.find(j => j.state === "running" || j.state === "queued");
   if (running) trackJob(running.id);
 }
 
@@ -77,7 +108,6 @@ function saveOptions() {
   store.set("options", o);
 }
 function syncChunkField() { $("#chunk-size-field").hidden = !$("#chunks").checked; }
-
 function optionsForm(fd) {
   for (const id of OPTION_IDS) {
     const el = $("#" + id);
@@ -86,48 +116,70 @@ function optionsForm(fd) {
   if ($("#password").value) fd.append("password", $("#password").value);
 }
 
-// ------------------------------------------------------------------ Modi
-$$(".mode").forEach(b => b.onclick = () => setMode(b.dataset.mode));
+// ------------------------------------------------------------------ Navigation
+$$("[data-nav]").forEach(b => b.addEventListener("click", e => { e.preventDefault(); navigate(b.dataset.nav); }));
+function navigate(view) {
+  $$(".nav-item").forEach(b => b.classList.toggle("active", b.dataset.nav === view));
+  $("#view-convert").hidden = view !== "convert";
+  $("#view-history").hidden = view !== "history";
+  if (view === "history") { $("#history-results").innerHTML = ""; loadHistory(); }
+  window.scrollTo({ top: 0 });
+}
+
+// ------------------------------------------------------------------ Modus
+$$(".seg[data-mode]").forEach(b => b.onclick = () => setMode(b.dataset.mode));
 function setMode(m) {
   mode = m;
   store.set("mode", m);
-  $$(".mode").forEach(b => b.classList.toggle("active", b.dataset.mode === m));
+  $$(".seg[data-mode]").forEach(b => b.classList.toggle("active", b.dataset.mode === m));
   $("#panel-upload").hidden = m !== "upload";
   $("#panel-folder").hidden = m !== "folder";
+  setStatus("");
   if (m === "folder") scheduleScan(0);
   updateButton();
 }
 function updateButton() {
-  btn.disabled = mode === "upload" ? files.length === 0 : !(lastScan && lastScan.total > 0);
+  const busy = !$("#progress").hidden;
+  if (mode === "upload") {
+    btn.disabled = busy || files.length === 0;
+    btn.firstChild.textContent = files.length > 1 ? `${files.length} Dateien umwandeln` : "Umwandeln";
+  } else {
+    const todo = lastScan ? scanTodo(lastScan) : 0;
+    btn.disabled = busy || todo === 0;
+    btn.firstChild.textContent = todo > 0 ? `${todo} Datei${todo === 1 ? "" : "en"} umwandeln` : "Umwandeln";
+  }
 }
 
-// ------------------------------------------------------------------ Upload
+// ------------------------------------------------------------------ Dateien
 const drop = $("#drop");
 function renderFiles() {
+  $("#filelist-wrap").hidden = files.length === 0;
+  const total = files.reduce((a, f) => a + f.size, 0);
+  $("#filelist-summary").textContent = `${files.length} Datei${files.length === 1 ? "" : "en"} · ${fmtSize(total)}`;
   const list = $("#filelist");
   list.innerHTML = "";
   files.forEach((f, i) => {
     const li = document.createElement("li");
-    li.textContent = `${f.name} (${(f.size / 1048576).toFixed(1)} MB)`;
-    const x = document.createElement("button");
-    x.textContent = "×"; x.title = "Entfernen";
-    x.onclick = () => { files.splice(i, 1); renderFiles(); };
-    li.append(x);
+    li.innerHTML = `${typeIcon(f.name)}<span class="name" title="${esc(f.name)}">${esc(f.name)}</span><span class="size num">${fmtSize(f.size)}</span>
+      <button class="icon-btn" title="Entfernen" aria-label="${esc(f.name)} entfernen">${icon("x")}</button>`;
+    $("button", li).onclick = () => { files.splice(i, 1); renderFiles(); };
     list.append(li);
   });
   updateButton();
 }
 function addFiles(fl) {
-  const exts = info.file_types.flatMap(t => t.extensions);
+  const exts = Object.keys(EXT_TYPE);
   const rejected = [];
   for (const f of fl) {
     const ext = "." + f.name.split(".").pop().toLowerCase();
-    if (exts.includes(ext)) files.push(f); else rejected.push(f.name);
+    if (!exts.includes(ext)) rejected.push(f.name);
+    else if (!files.some(x => x.name === f.name && x.size === f.size)) files.push(f);
   }
   renderFiles();
-  if (rejected.length) setStatus("Nicht unterstützt: " + rejected.join(", "));
+  setStatus(rejected.length ? `Nicht unterstützt: ${rejected.join(", ")}` : "", rejected.length > 0);
 }
 $("#file").onchange = e => { addFiles(e.target.files); e.target.value = ""; };
+$("#clear-files").onclick = () => { files = []; renderFiles(); };
 ["dragenter", "dragover"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));
 ["dragleave", "drop"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); }));
 drop.addEventListener("drop", e => addFiles(e.dataTransfer.files));
@@ -136,9 +188,10 @@ drop.addEventListener("drop", e => addFiles(e.dataTransfer.files));
 function selectedTypes() { return $$("#types input:checked").map(i => i.value); }
 $("#folder-path").addEventListener("input", () => scheduleScan());
 $("#recursive").onchange = () => scheduleScan(0);
-$("#only_new").onchange = () => renderScan();
+$("#only_new").onchange = () => { renderScan(); updateButton(); };
+function scanTodo(s) { return $("#only_new").checked ? s.new + s.outdated : s.total - s.foreign; }
 
-function scheduleScan(delay = 500) {
+function scheduleScan(delay = 450) {
   clearTimeout(scanTimer);
   scanTimer = setTimeout(runScan, delay);
 }
@@ -147,17 +200,17 @@ async function runScan() {
   lastScan = null;
   updateButton();
   const out = $("#scan-result");
-  if (!path || mode !== "folder") { out.textContent = ""; return; }
+  if (!path || mode !== "folder") { out.innerHTML = ""; return; }
   const types = selectedTypes();
-  if (!types.length) { out.innerHTML = `<span class="err">Bitte mindestens einen Dateityp wählen.</span>`; return; }
-  out.innerHTML = `<span class="muted">Suche Dateien …</span>`;
+  if (!types.length) { out.innerHTML = `<div class="error">${icon("alert")}Bitte mindestens einen Dateityp wählen.</div>`; return; }
+  out.innerHTML = `<div class="loading">Durchsuche Ordner …</div>`;
   try {
     const q = new URLSearchParams({ path, types: types.join(","), recursive: $("#recursive").checked });
     lastScan = await api("api/scan?" + q);
     store.set("folder", path);
     renderScan();
   } catch (err) {
-    out.innerHTML = `<span class="err">${esc(err.message)}</span>`;
+    out.innerHTML = `<div class="error">${icon("alert")}${esc(err.message)}</div>`;
   }
   updateButton();
 }
@@ -165,18 +218,13 @@ function renderScan() {
   const s = lastScan;
   if (!s) return;
   const labels = Object.fromEntries(info.file_types.map(t => [t.id, t.label]));
-  const parts = Object.entries(s.by_type).map(([t, n]) => `${n} ${labels[t] || t}`);
-  const todo = $("#only_new").checked ? s.new + s.outdated : s.total - s.foreign;
-  let html = `<strong>${s.total} Datei(en) gefunden</strong>${parts.length ? " (" + parts.join(", ") + ")" : ""}.`;
-  if (s.total) {
-    html += ` Werden umgewandelt: <strong>${todo}</strong>`;
-    const extra = [];
-    if (s.current) extra.push(`${s.current} bereits aktuell`);
-    if (s.outdated) extra.push(`${s.outdated} geändert`);
-    if (s.foreign) extra.push(`${s.foreign} mit eigener .md-Datei (wird nicht überschrieben)`);
-    if (extra.length) html += ` · ${extra.join(" · ")}`;
-  }
-  $("#scan-result").innerHTML = html;
+  const types = Object.entries(s.by_type).map(([t, n]) => `${n} ${labels[t] || t}`).join(" · ");
+  const stats = [[s.total, "gefunden"], [scanTodo(s), "werden umgewandelt"]];
+  if (s.current) stats.push([s.current, "bereits aktuell"]);
+  if (s.foreign) stats.push([s.foreign, "eigene .md (geschützt)"]);
+  $("#scan-result").innerHTML = `<div class="scan-box">
+    ${stats.map(([v, k]) => `<div class="scan-stat"><span class="big">${v}</span><span>${k}</span></div>`).join("")}
+    ${types ? `<div class="types">${esc(types)}</div>` : ""}</div>`;
 }
 
 // Ordner-Browser
@@ -186,7 +234,7 @@ $("#browse").onclick = async () => {
   await browse($("#folder-path").value.trim() || null);
   dlg.showModal();
 };
-$("#up").onclick = () => browsePath && browse(dlg.dataset.parent || null);
+$("#up").onclick = () => dlg.dataset.parent && browse(dlg.dataset.parent);
 $("#choose").onclick = e => {
   if (!browsePath) { e.preventDefault(); return; }
   $("#folder-path").value = browsePath;
@@ -194,37 +242,36 @@ $("#choose").onclick = e => {
 };
 async function browse(path) {
   let data;
-  try {
-    data = await api("api/fs" + (path ? "?path=" + encodeURIComponent(path) : ""));
-  } catch (err) {
-    data = await api("api/fs");
-    setStatus(err.message);
-  }
+  try { data = await api("api/fs" + (path ? "?path=" + encodeURIComponent(path) : "")); }
+  catch { data = await api("api/fs"); }
   browsePath = data.path;
   dlg.dataset.parent = data.parent || "";
   $("#up").disabled = !data.parent;
   $("#choose").disabled = !data.path;
-  $("#browser-path").textContent = data.path || "Bitte einen Startpunkt wählen";
+  $("#browser-path").textContent = data.path || "Startpunkt wählen";
   $("#locations").innerHTML = "";
   for (const loc of data.locations) {
     const b = document.createElement("button");
-    b.type = "button"; b.className = "chip-btn"; b.textContent = loc.name; b.title = loc.path;
+    b.type = "button"; b.className = "loc"; b.title = loc.path;
+    const ic = /Laufwerk|^\/$|^\/mnt|^\/media/.test(loc.name) ? "drive" : loc.name === "Persönlicher Ordner" ? "home" : "folder";
+    b.innerHTML = `${icon(ic)}${esc(loc.name)}`;
     b.onclick = () => browse(loc.path);
     $("#locations").append(b);
   }
   const ul = $("#dirs");
-  ul.innerHTML = data.path && !data.dirs.length ? `<li class="muted">Keine Unterordner</li>` : "";
+  ul.innerHTML = "";
+  if (!data.path) ul.innerHTML = `<li class="empty-dirs">Wähle oben einen Startpunkt.</li>`;
+  else if (!data.dirs.length) ul.innerHTML = `<li class="empty-dirs">Keine Unterordner</li>`;
   for (const d of data.dirs) {
     const li = document.createElement("li");
-    const b = document.createElement("button");
-    b.type = "button"; b.textContent = "📁 " + d.name;
-    b.onclick = () => browse(d.path);
-    li.append(b);
+    li.innerHTML = `<button type="button">${icon("folder")}<span class="name">${esc(d.name)}</span>${icon("chevron", "ic chev")}</button>`;
+    $("button", li).onclick = () => browse(d.path);
     ul.append(li);
   }
+  ul.scrollTop = 0;
 }
 
-// ------------------------------------------------------------------ Start
+// ------------------------------------------------------------------ Umwandeln
 btn.onclick = async () => {
   btn.disabled = true;
   const fd = new FormData();
@@ -233,7 +280,7 @@ btn.onclick = async () => {
     let res;
     if (mode === "upload") {
       files.forEach(f => fd.append("files", f));
-      setStatus(`Lade ${files.length} Datei(en) hoch …`, true);
+      setStatus(`Lade ${files.length} Datei(en) hoch …`);
       res = await api("api/upload", { method: "POST", body: fd });
       files = [];
       renderFiles();
@@ -247,7 +294,7 @@ btn.onclick = async () => {
     setStatus("");
     trackJob(res.job_id);
   } catch (err) {
-    setStatus("Fehler: " + err.message);
+    setStatus(err.message, true);
     updateButton();
   }
 };
@@ -255,25 +302,27 @@ btn.onclick = async () => {
 // ------------------------------------------------------------------ Fortschritt
 function trackJob(id) {
   clearTimeout(pollTimer);
+  navigate("convert");
   $("#results").innerHTML = "";
-  const box = $("#progress");
-  box.hidden = false;
-  $("#cancel").hidden = false;
+  $("#progress").hidden = false;
   $("#cancel").disabled = false;
   $("#cancel").onclick = async () => {
     $("#cancel").disabled = true;
     await api(`api/jobs/${id}/cancel`, { method: "POST" }).catch(() => {});
   };
+  updateButton();
   const poll = async () => {
     let job;
-    try { job = await api(`api/jobs/${id}`); } catch (err) { setStatus(err.message); box.hidden = true; return; }
+    try { job = await api(`api/jobs/${id}`); }
+    catch (err) { setStatus(err.message, true); $("#progress").hidden = true; updateButton(); return; }
     renderProgress(job);
     if (job.state === "queued" || job.state === "running") {
       pollTimer = setTimeout(poll, 700);
     } else {
-      box.hidden = true;
+      $("#progress").hidden = true;
+      $("#results").append(renderJob(job));
       updateButton();
-      showJob(job);
+      if (mode === "folder") scheduleScan(0);
       loadHistory();
     }
   };
@@ -282,37 +331,150 @@ function trackJob(id) {
 
 function renderProgress(job) {
   const items = job.items;
-  const finished = items.filter(i => !["pending", "running"].includes(i.status)).length;
   const toDo = items.filter(i => i.status !== "skipped").length;
   const doneNow = items.filter(i => ["done", "error", "cancelled"].includes(i.status)).length;
   const cur = items.find(i => i.status === "running");
   let frac = toDo ? doneNow / toDo : 1;
   if (cur && cur.progress[1]) frac += (cur.progress[0] / cur.progress[1]) / Math.max(toDo, 1);
-  $("#bar-total").style.width = `${Math.round(frac * 100)}%`;
-  $("#progress-title").textContent = job.state === "queued" ? "Wartet …" : "Umwandlung läuft";
-  $("#progress-text").textContent = `${doneNow} von ${toDo} Datei(en) erledigt` + (finished - doneNow ? ` · ${finished - doneNow} übersprungen` : "");
+  const pct = Math.min(100, Math.round(frac * 100));
+  $("#bar-total").style.width = `${pct}%`;
+  $("#progress-pct").textContent = `${pct} %`;
+  $("#progress-title").textContent = job.state === "queued" ? "In Warteschlange" : "Umwandlung läuft";
+  $("#progress-text").textContent = `${doneNow} von ${toDo} Datei${toDo === 1 ? "" : "en"}`;
   if (cur) {
     const [d, t] = cur.progress;
-    $("#current").textContent = `${cur.filename}` + (t > 1 ? ` – Seite ${d} von ${t}` : "");
-    $("#bar-current").style.width = t ? `${Math.round((d / t) * 100)}%` : "0%";
-  } else {
-    $("#current").textContent = "";
-    $("#bar-current").style.width = "0%";
-  }
+    $("#current").textContent = cur.filename + (t > 1 ? ` · Seite ${Math.min(d + 1, t)} von ${t}` : "");
+  } else $("#current").textContent = "";
 }
 
 // ------------------------------------------------------------------ Ergebnisse
-function metaLine(it) {
-  const p = [];
-  if (it.pages) p.push(`${it.pages} Seite(n)`);
-  if (it.images) p.push(`${it.images} Bild(er)`);
-  if (it.chunks) p.push(`${it.chunks} Abschnitte`);
-  if (it.chars) p.push(`${it.chars.toLocaleString("de")} Zeichen`);
-  if (it.seconds !== undefined) p.push(`${it.seconds} s`);
-  return p.join(" · ");
+function itemDetails(it) {
+  if (it.status === "done") {
+    const p = [];
+    const n = (v, one, many) => `${v} ${v === 1 ? one : many}`;
+    if (it.pages) p.push(it.filename.toLowerCase().endsWith(".pptx") ? n(it.pages, "Folie", "Folien") : n(it.pages, "Seite", "Seiten"));
+    if (it.images) p.push(n(it.images, "Bild", "Bilder"));
+    if (it.chunks) p.push(n(it.chunks, "Abschnitt", "Abschnitte"));
+    if (it.seconds !== undefined) p.push(`${String(it.seconds).replace(".", ",")} s`);
+    let html = p.join(" · ") || "–";
+    for (const w of it.warnings || []) html += `<span class="warn-text">${esc(w)}</span>`;
+    return html;
+  }
+  if (it.status === "error") return `<span class="err-text">${esc(it.error)}</span>`;
+  if (it.status === "skipped") return `<span class="muted">${esc(it.reason || "")}</span>`;
+  return `<span class="muted">–</span>`;
 }
 
-function renderPreview(md, base, imagesRef) {
+async function retry(jobId, idx, password) {
+  const fd = new FormData();
+  if (idx !== null && idx !== undefined) fd.append("idx", idx);
+  if (password) fd.append("password", password);
+  try {
+    await api(`api/jobs/${jobId}/retry`, { method: "POST", body: fd });
+    trackJob(jobId);
+  } catch (err) { toast(err.message); }
+}
+
+function renderJob(job) {
+  const panel = document.createElement("section");
+  panel.className = "panel results-panel";
+  const counts = { done: 0, error: 0, skipped: 0, cancelled: 0 };
+  job.items.forEach(i => counts[i.status] = (counts[i.status] || 0) + 1);
+  const isFolder = job.kind === "folder";
+  const pages = job.items.reduce((a, i) => a + (i.pages || 0), 0);
+
+  panel.innerHTML = `
+    <div class="results-head">
+      <div>
+        <h2>${icon(isFolder ? "folder" : "check")}${isFolder ? "Ordner umgewandelt" : "Umwandlung abgeschlossen"}</h2>
+        ${isFolder ? `<div class="path">${esc(job.title)}</div>` : `<p class="subtle">${fmtDate(job.created)}</p>`}
+      </div>
+      <div class="results-actions"></div>
+    </div>
+    <div class="stats">
+      <div class="stat ok"><div class="v">${counts.done}</div><div class="k">umgewandelt</div></div>
+      <div class="stat ${counts.error ? "err" : ""}"><div class="v">${counts.error}</div><div class="k">Fehler</div></div>
+      <div class="stat"><div class="v">${counts.skipped + counts.cancelled}</div><div class="k">übersprungen</div></div>
+      <div class="stat"><div class="v">${pages}</div><div class="k">Seiten</div></div>
+    </div>
+    <div class="filters"></div>
+    <div class="table-wrap"><table class="data">
+      <thead><tr><th>Datei</th><th>Status</th><th>Details</th><th class="right">Aktionen</th></tr></thead>
+      <tbody></tbody>
+    </table></div>`;
+
+  const acts = $(".results-actions", panel);
+  if (!isFolder && counts.done > 0) {
+    acts.insertAdjacentHTML("beforeend", `<a class="btn" href="api/jobs/${job.id}/download">${icon("download")}Alle als ZIP</a>`);
+  }
+  if (counts.error || counts.cancelled) {
+    const r = document.createElement("button");
+    r.className = "btn";
+    r.innerHTML = `${icon("refresh")}Fehlgeschlagene wiederholen`;
+    r.onclick = () => retry(job.id, null, null);
+    acts.append(r);
+  }
+
+  // Filter
+  const filterDefs = [["all", "Alle", job.items.length], ["done", "Fertig", counts.done], ["error", "Fehler", counts.error], ["skipped", "Übersprungen", counts.skipped + counts.cancelled]];
+  const filters = $(".filters", panel);
+  for (const [key, label, n] of filterDefs) {
+    if (key !== "all" && !n) continue;
+    const b = document.createElement("button");
+    b.className = "filter" + (key === "all" ? " active" : "");
+    b.innerHTML = `${label}<span class="count">${n}</span>`;
+    b.onclick = () => {
+      $$(".filter", panel).forEach(x => x.classList.toggle("active", x === b));
+      $$("tbody tr", panel).forEach(tr => {
+        const st = tr.dataset.status;
+        tr.hidden = key !== "all" && !(st === key || (key === "skipped" && st === "cancelled"));
+      });
+    };
+    filters.append(b);
+  }
+  if (filters.children.length <= 2) filters.hidden = true;
+
+  const tbody = $("tbody", panel);
+  for (const it of job.items) {
+    const tr = document.createElement("tr");
+    tr.dataset.status = it.status;
+    const parts = it.filename.split("/");
+    const name = parts.pop();
+    const dir = parts.join("/");
+    const base = `api/jobs/${job.id}/items/${it.idx}`;
+    const actions = it.status === "done" ? `
+      <button class="icon-btn view" title="Ansehen" aria-label="Ansehen">${icon("eye")}</button>
+      <a class="icon-btn" href="${base}/markdown?download=true" title="${esc(it.md_name)} herunterladen" aria-label="Markdown herunterladen">${icon("download")}</a>` : "";
+    tr.innerHTML = `
+      <td><div class="file-cell">${typeIcon(name)}<div class="fn"><strong>${esc(name)}</strong><span>${it.status === "done" || isFolder ? "→ " + esc((dir ? dir + "/" : "") + it.md_name) : ""}</span></div></div></td>
+      <td>${pill(it.status)}</td>
+      <td class="details">${itemDetails(it)}</td>
+      <td><div class="row-actions">${actions}</div></td>`;
+    if (it.status === "error" && it.needs_password) {
+      const f = document.createElement("form");
+      f.className = "pw-inline";
+      f.innerHTML = `<input type="password" placeholder="PDF-Passwort" required autocomplete="off"><button class="btn sm primary">Entsperren</button>`;
+      f.onsubmit = e => { e.preventDefault(); retry(job.id, it.idx, $("input", f).value); };
+      $(".details", tr).append(f);
+    }
+    const view = $(".view", tr);
+    if (view) view.onclick = () => openViewer(job, it);
+    tbody.append(tr);
+  }
+  return panel;
+}
+
+// ------------------------------------------------------------------ Vorschau
+const viewer = $("#viewer");
+$("#viewer-close").onclick = () => viewer.close();
+viewer.addEventListener("click", e => { if (e.target === viewer) viewer.close(); });
+$$("#viewer .seg").forEach(b => b.onclick = () => {
+  $$("#viewer .seg").forEach(x => x.classList.toggle("active", x === b));
+  $("#viewer-preview").hidden = b.dataset.view !== "preview";
+  $("#viewer-raw").hidden = b.dataset.view !== "raw";
+});
+
+function renderMarkdown(md, base, imagesRef) {
   let fm = "";
   const m = md.match(/^---\n([\s\S]*?)\n---\n/);
   if (m) {
@@ -321,165 +483,81 @@ function renderPreview(md, base, imagesRef) {
       if (i < 0) return "";
       let v = l.slice(i + 1).trim();
       try { v = JSON.parse(v); } catch {}
-      return `<tr><th>${esc(l.slice(0, i))}</th><td>${esc(String(v))}</td></tr>`;
+      return `<dt>${esc(l.slice(0, i))}</dt><dd>${esc(String(v))}</dd>`;
     }).join("");
-    fm = `<table class="fm">${rows}</table>`;
+    fm = `<div class="fm"><div class="fm-head">Metadaten</div><dl>${rows}</dl></div>`;
     md = md.slice(m[0].length);
   }
+  md = md.replace(/^<!-- (Seite|Folie) (\d+) -->$/gm, (_, k, n) => `<div class="page-marker">${k} ${n}</div>`);
   const src = md.split(`](${imagesRef}/`).join(`](${base}/images/`);
   return fm + DOMPurify.sanitize(marked.parse(src));
 }
 
-async function retry(jobId, idx, password) {
-  const fd = new FormData();
-  if (idx !== null && idx !== undefined) fd.append("idx", idx);
-  if (password) fd.append("password", password);
-  await api(`api/jobs/${jobId}/retry`, { method: "POST", body: fd });
-  trackJob(jobId);
-}
-
-function showJob(job) {
-  const results = $("#results");
-  results.innerHTML = "";
-  const counts = {};
-  job.items.forEach(i => counts[i.status] = (counts[i.status] || 0) + 1);
-  const head = document.createElement("div");
-  head.className = "results-head";
-  const summary = Object.entries(counts).map(([s, n]) => `${n} ${STATUS[s]?.[0] || s}`).join(" · ");
-  head.innerHTML = `<div><h2>${job.kind === "folder" ? "Ordner: " : "Ergebnisse: "}${esc(job.title)}</h2><p class="meta">${esc(job.created.replace("T", " "))} · ${esc(summary)}</p></div>`;
-  const acts = document.createElement("div");
-  acts.className = "actions";
-  if (job.kind === "upload" && counts.done > 1) {
-    acts.innerHTML += `<a class="btn" href="api/jobs/${job.id}/download">Alle als ZIP</a>`;
-  }
-  if (counts.error || counts.cancelled) {
-    const r = document.createElement("button");
-    r.textContent = "Fehlgeschlagene erneut versuchen";
-    r.onclick = () => retry(job.id, null, null);
-    acts.append(r);
-  }
-  head.append(acts);
-  results.append(head);
-
-  if (job.kind === "folder") return showFolderJob(job);
-  for (const it of job.items) results.append(docCard(job, it));
-}
-
-function docCard(job, it) {
-  const el = $("#doc-tpl").content.firstElementChild.cloneNode(true);
+async function openViewer(job, it) {
   const base = `api/jobs/${job.id}/items/${it.idx}`;
-  $(".doc-title", el).textContent = it.filename;
-  const warn = $(".warnings", el);
-  for (const w of it.warnings || []) warn.insertAdjacentHTML("beforeend", `<li>${esc(w)}</li>`);
-  if (it.status !== "done") {
-    warn.insertAdjacentHTML("beforeend", `<li class="error">${esc(it.error || STATUS[it.status]?.[0] || it.status)}</li>`);
-    $(".actions", el).remove();
-    $(".tabs", el).remove();
-    $$(".view", el).forEach(v => v.remove());
-    if (it.needs_password) {
-      const f = $(".pw-retry", el);
-      f.hidden = false;
-      f.onsubmit = e => { e.preventDefault(); retry(job.id, it.idx, $("input", f).value); };
-    }
-    return el;
-  }
-  $(".meta", el).textContent = metaLine(it);
-  $(".dl-md", el).href = `${base}/markdown?download=true`;
-  if (it.images) $(".dl-zip", el).href = `api/jobs/${job.id}/download?idx=${it.idx}`; else $(".dl-zip", el).remove();
-  if (it.chunks) $(".dl-chunks", el).href = `${base}/chunks`; else $(".dl-chunks", el).remove();
-  const preview = $(".preview", el);
-  preview.innerHTML = `<p class="muted">Lade Vorschau …</p>`;
-  fetch(`${base}/markdown`).then(r => r.text()).then(md => {
-    $(".raw", el).textContent = md;
-    preview.innerHTML = renderPreview(md, base, it.images_ref);
-    $(".copy", el).onclick = async e => {
-      await navigator.clipboard.writeText(md);
-      e.target.textContent = "Kopiert ✓";
-      setTimeout(() => (e.target.textContent = "Kopieren"), 1500);
-    };
-  });
-  $$(".tab", el).forEach(tab => tab.onclick = () => {
-    $$(".tab", el).forEach(t => t.classList.toggle("active", t === tab));
-    $(".preview", el).hidden = tab.dataset.view !== "preview";
-    $(".raw", el).hidden = tab.dataset.view !== "raw";
-  });
-  return el;
-}
-
-function showFolderJob(job) {
-  const card = document.createElement("article");
-  card.className = "card";
-  card.innerHTML = `<p class="note">Die Markdown-Dateien liegen jeweils neben den Originalen in <code>${esc(job.root)}</code>.</p>
-    <div class="filter"><label class="check"><input type="checkbox" class="only-problems"> <span>Nur Fehler anzeigen</span></label></div>
-    <div class="table-wrap"><table class="items"><thead><tr><th></th><th>Datei</th><th>Ergebnis</th><th>Details</th></tr></thead><tbody></tbody></table></div>`;
-  const tbody = $("tbody", card);
-  for (const it of job.items) {
-    const tr = document.createElement("tr");
-    tr.className = "st-" + it.status;
-    const [label, icon] = STATUS[it.status] || [it.status, "?"];
-    const detail = it.status === "done" ? metaLine(it) : (it.error || it.reason || label);
-    tr.innerHTML = `<td class="icon" title="${esc(label)}">${icon}</td><td class="path">${esc(it.filename)}</td>
-      <td>${it.status === "done" ? `<a href="#" class="open">${esc(it.md_name)}</a>` : esc(it.md_name)}</td><td class="detail">${esc(detail)}</td>`;
-    if (it.warnings?.length) $(".detail", tr).title = it.warnings.join("\n");
-    if (it.needs_password) {
-      const f = document.createElement("form");
-      f.className = "pw-inline";
-      f.innerHTML = `<input type="password" placeholder="Passwort" required><button class="small">Erneut</button>`;
-      f.onsubmit = e => { e.preventDefault(); retry(job.id, it.idx, $("input", f).value); };
-      $(".detail", tr).append(f);
-    }
-    const open = $(".open", tr);
-    if (open) open.onclick = e => {
-      e.preventDefault();
-      const existing = tr.nextElementSibling?.classList.contains("preview-row") ? tr.nextElementSibling : null;
-      if (existing) { existing.remove(); return; }
-      const row = document.createElement("tr");
-      row.className = "preview-row";
-      row.innerHTML = `<td colspan="4"></td>`;
-      row.firstChild.append(docCard(job, it));
-      tr.after(row);
-    };
-    tbody.append(tr);
-  }
-  $(".only-problems", card).onchange = e => {
-    $$("tbody tr", card).forEach(tr => {
-      if (tr.classList.contains("preview-row")) return;
-      tr.hidden = e.target.checked && !tr.classList.contains("st-error");
-    });
+  $("#viewer-title").textContent = it.md_name;
+  $("#viewer-meta").textContent = it.filename;
+  $("#viewer-dl").href = `${base}/markdown?download=true`;
+  $("#viewer-preview").innerHTML = `<p class="subtle">Lade …</p>`;
+  $("#viewer-raw").textContent = "";
+  $$("#viewer .seg")[0].click();
+  viewer.showModal();
+  const md = await fetch(`${base}/markdown`).then(r => r.text());
+  $("#viewer-raw").textContent = md;
+  $("#viewer-preview").innerHTML = renderMarkdown(md, base, it.images_ref);
+  $("#viewer-copy").onclick = async () => {
+    try { await navigator.clipboard.writeText(md); toast("Markdown kopiert"); }
+    catch { toast("Kopieren nicht möglich"); }
   };
-  $("#results").append(card);
+  $(".viewer-body").scrollTop = 0;
 }
 
 // ------------------------------------------------------------------ Verlauf
 $("#history-refresh").onclick = loadHistory;
 async function loadHistory() {
-  const ul = $("#history");
   let jobs = [];
   try { jobs = await api("api/jobs"); } catch {}
-  ul.innerHTML = jobs.length ? "" : `<li class="muted">Noch keine Umwandlungen.</li>`;
+  const cnt = $("#history-count");
+  cnt.hidden = !jobs.length;
+  cnt.textContent = jobs.length;
+  const tbody = $("#history");
+  tbody.innerHTML = "";
+  $("#history-empty").hidden = jobs.length > 0;
+  $(".history-table").hidden = !jobs.length;
   for (const j of jobs) {
-    const li = document.createElement("li");
     const c = j.counts;
     const parts = [];
-    if (c.done) parts.push(`${c.done} fertig`);
-    if (c.error) parts.push(`${c.error} Fehler`);
-    if (c.skipped) parts.push(`${c.skipped} übersprungen`);
-    if (c.cancelled) parts.push(`${c.cancelled} abgebrochen`);
-    if (c.pending || c.running) parts.push("läuft");
-    li.innerHTML = `<button class="h-open"><span class="badge">${j.kind === "folder" ? "Ordner" : "Upload"}</span>
-      <span class="h-title">${esc(j.title)}</span><span class="meta">${esc(j.created.replace("T", " ").slice(0, 16))} · ${esc(parts.join(", "))}</span></button>
-      <button class="h-del small" title="Aus Verlauf entfernen${j.kind === "upload" ? " (inkl. Ergebnissen)" : ""}">✕</button>`;
-    $(".h-open", li).onclick = async () => {
-      const job = await api(`api/jobs/${j.id}`);
-      if (job.state === "running" || job.state === "queued") trackJob(j.id); else showJob(job);
-      $("#results").scrollIntoView({ behavior: "smooth" });
+    if (c.done) parts.push(`<span class="pill done">${icon("check")}${c.done} fertig</span>`);
+    if (c.error) parts.push(`<span class="pill error">${icon("alert")}${c.error} Fehler</span>`);
+    if (c.skipped) parts.push(`<span class="pill skipped">${c.skipped} übersprungen</span>`);
+    if (c.cancelled) parts.push(`<span class="pill cancelled">${c.cancelled} abgebrochen</span>`);
+    if (c.pending || c.running) parts.push(`<span class="pill running">${icon("loader")}läuft</span>`);
+    const tr = document.createElement("tr");
+    const isFolder = j.kind === "folder";
+    tr.innerHTML = `
+      <td><div class="file-cell"><span class="ftype">${icon(isFolder ? "folder" : "upload")}</span>
+        <div class="fn"><span class="kind">${isFolder ? "Ordner" : "Upload"}</span><strong class="h-title">${esc(j.title)}</strong></div></div></td>
+      <td class="num" style="white-space:nowrap">${fmtDate(j.created)}</td>
+      <td><div style="display:flex;gap:6px;flex-wrap:wrap">${parts.join("")}</div></td>
+      <td><div class="row-actions"><button class="icon-btn del" title="Entfernen${isFolder ? "" : " (inkl. Ergebnisse)"}" aria-label="Eintrag entfernen">${icon("trash")}</button></div></td>`;
+    tr.onclick = async e => {
+      if (e.target.closest(".del")) return;
+      const job = await api(`api/jobs/${j.id}`).catch(() => null);
+      if (!job) return;
+      if (job.state === "running" || job.state === "queued") { trackJob(j.id); return; }
+      const box = $("#history-results");
+      box.innerHTML = "";
+      box.append(renderJob(job));
+      box.scrollIntoView({ behavior: "smooth", block: "start" });
     };
-    $(".h-del", li).onclick = async () => {
+    $(".del", tr).onclick = async () => {
       await api(`api/jobs/${j.id}`, { method: "DELETE" }).catch(() => {});
+      $("#history-results").innerHTML = "";
       loadHistory();
     };
-    ul.append(li);
+    tbody.append(tr);
   }
+  return jobs;
 }
 
 init();
