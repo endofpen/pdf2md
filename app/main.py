@@ -147,7 +147,7 @@ async def upload(request: Request, files: list[UploadFile] = File(...)) -> dict:
 def fs(path: str | None = None) -> dict:
     try:
         if not path:
-            return {"path": None, "parent": None, "dirs": [], "locations": folders.start_locations()}
+            return {"path": None, "parent": None, "dirs": [], "files": [], "files_total": 0, "locations": folders.start_locations()}
         out = folders.list_dirs(path)
         out["locations"] = folders.start_locations()
         return out

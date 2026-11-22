@@ -321,6 +321,18 @@ dialog::backdrop { background: rgba(9, 9, 11, .5); backdrop-filter: blur(2px); }
 .dirs button .chev { margin-left: auto; color: var(--text-3); width: 14px; height: 14px; }
 .dirs .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dirs .empty-dirs { color: var(--text-3); padding: 24px; text-align: center; font-size: 13px; }
+.dirs li.file { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; font-size: 13px; color: var(--text-2); }
+.dirs li.file .ftype { width: 22px; height: 22px; border-radius: 5px; }
+.dirs li.file .ftype .ic { width: 13px; height: 13px; }
+.dirs li.file .size { margin-left: auto; color: var(--text-3); font-size: 12px; flex: none; }
+.dirs li.file.off { opacity: .5; }
+.dirs li.file .state { flex: none; font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--surface-2); color: var(--text-2); border: 1px solid var(--border); }
+.dirs li.file .state.current { color: #16a34a; border-color: color-mix(in srgb, #16a34a 35%, transparent); }
+.dirs li.file .state.outdated { color: #d97706; border-color: color-mix(in srgb, #d97706 35%, transparent); }
+.dirs li:not(.file) + li.file { border-top: 1px solid var(--border); margin-top: 4px; padding-top: 4px; }
+.dirs .more-files { color: var(--text-3); padding: 8px 10px; font-size: 12px; }
+.dir-summary { font-size: 12px; color: var(--text-3); min-height: 16px; }
+.dir-summary strong { color: var(--text-2); font-weight: 600; }
 
 .viewer { width: min(1000px, calc(100vw - 32px)); height: calc(100vh - 48px); }
 .viewer .dialog { height: 100%; max-height: none; }

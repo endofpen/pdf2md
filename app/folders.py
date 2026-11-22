@@ -8,7 +8,7 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from .converter import is_generated
+from .converter import images_dir_for, is_generated
 from .formats import FILE_TYPES, file_type
 
 _SKIP_DIRS = {"node_modules", "__pycache__", "$RECYCLE.BIN", "System Volume Information"}
@@ -74,23 +74,56 @@ def start_locations() -> list[dict]:
     return locs
 
 
+_MAX_LISTED_FILES = 500
+
+
 def list_dirs(path: str) -> dict:
+    """Unterordner und Dateien eines Ordners für den Ordner-Browser."""
     p = check_path(path)
     dirs = []
+    paths: list[Path] = []
+    sizes: dict[Path, int] = {}
     try:
         for entry in sorted(os.scandir(p), key=lambda e: e.name.lower()):
+            if entry.name.startswith(".") or entry.name.startswith("~$"):
+                continue
             try:
-                if entry.is_dir() and not entry.name.startswith(".") and entry.name not in _SKIP_DIRS:
-                    dirs.append({"name": entry.name, "path": entry.path})
+                if entry.is_dir():
+                    if entry.name not in _SKIP_DIRS:
+                        dirs.append({"name": entry.name, "path": entry.path})
+                elif entry.is_file():
+                    f = Path(entry.path)
+                    paths.append(f)
+                    sizes[f] = entry.stat().st_size
             except OSError:
                 continue
     except PermissionError:
         pass
+
+    # Status der umwandelbaren Dateien; deren erzeugte .md-Dateien nicht extra auflisten
+    convertible = [f for f in paths if file_type(f)]
+    targets = plan_targets(convertible)
+    states = {f: status_of(f, targets[f]) for f in convertible}
+    hidden = {targets[f] for f, s in states.items() if s in ("current", "outdated")}
+    hidden_dirs = {images_dir_for(md).name for md in hidden}
+    dirs = [d for d in dirs if d["name"] not in hidden_dirs]
+    files = [
+        {"name": f.name, "size": sizes[f], "type": file_type(f), "state": states.get(f)}
+        for f in paths
+        if f not in hidden
+    ]
+
     parent = p.parent if p.parent != p else None
     roots = allowed_roots()
     if parent is not None and roots is not None and not any(parent == r or r in parent.parents for r in roots):
         parent = None
-    return {"path": str(p), "parent": str(parent) if parent else None, "dirs": dirs}
+    return {
+        "path": str(p),
+        "parent": str(parent) if parent else None,
+        "dirs": dirs,
+        "files": files[:_MAX_LISTED_FILES],
+        "files_total": len(files),
+    }
 
 
 def find_files(root: Path, types: list[str], recursive: bool = True) -> list[Path]:

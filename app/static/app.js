@@ -259,16 +259,43 @@ async function browse(path) {
     $("#locations").append(b);
   }
   const ul = $("#dirs");
+  const files = data.files || [], total = data.files_total || 0;
   ul.innerHTML = "";
+  $("#dir-summary").innerHTML = data.path ? dirSummary(data.dirs.length, files, total) : "";
   if (!data.path) ul.innerHTML = `<li class="empty-dirs">Wähle oben einen Startpunkt.</li>`;
-  else if (!data.dirs.length) ul.innerHTML = `<li class="empty-dirs">Keine Unterordner</li>`;
+  else if (!data.dirs.length && !total) ul.innerHTML = `<li class="empty-dirs">Ordner ist leer</li>`;
   for (const d of data.dirs) {
     const li = document.createElement("li");
     li.innerHTML = `<button type="button">${icon("folder")}<span class="name">${esc(d.name)}</span>${icon("chevron", "ic chev")}</button>`;
     $("button", li).onclick = () => browse(d.path);
     ul.append(li);
   }
+  // Dateien nur zur Orientierung: umwandelbare farbig, nicht gewählte Typen und andere Dateien abgeblendet
+  const chosen = new Set(selectedTypes());
+  for (const f of files) {
+    const li = document.createElement("li");
+    li.className = "file" + (f.type && chosen.has(f.type) ? "" : " off");
+    const state = FILE_STATE[f.state];
+    li.innerHTML = `<span class="ftype ${f.type || ""}">${icon(f.type || "file")}</span>
+      <span class="name" title="${esc(f.name)}">${esc(f.name)}</span>
+      ${state ? `<span class="state ${f.state}" title="${state.title}">${state.label}</span>` : ""}
+      <span class="size num">${fmtSize(f.size)}</span>`;
+    ul.append(li);
+  }
+  if (total > files.length) ul.insertAdjacentHTML("beforeend", `<li class="more-files">… und ${total - files.length} weitere Dateien</li>`);
   ul.scrollTop = 0;
+}
+const FILE_STATE = {
+  current: { label: "umgewandelt", title: "Markdown ist aktuell und wird übersprungen" },
+  outdated: { label: "veraltet", title: "Original ist neuer als das Markdown" },
+  foreign: { label: ".md vorhanden", title: "Eine fremde .md-Datei mit gleichem Namen wird nicht überschrieben" },
+};
+function dirSummary(nDirs, files, total) {
+  const chosen = new Set(selectedTypes());
+  const conv = files.filter(f => f.type && chosen.has(f.type)).length;
+  const parts = [`${nDirs} Ordner`, `${total} Datei${total === 1 ? "" : "en"}`];
+  if (total) parts.push(`<strong>${conv}${total > files.length ? "+" : ""} umwandelbar</strong>`);
+  return parts.join(" · ");
 }
 
 // ------------------------------------------------------------------ Umwandeln
