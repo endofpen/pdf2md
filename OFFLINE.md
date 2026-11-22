@@ -40,15 +40,25 @@ pdf2md\python\python.exe pdf2md\tests\smoke_test.py       # Windows
 
 ## Variante B: Docker-Image
 
-Auf einem Rechner mit Internet `pdf2md-docker-image.tar.gz` aus den Releases laden
-(oder selbst bauen, siehe unten), dann auf dem Offline-Rechner:
+Passend zur Architektur des Offline-Rechners aus den Releases laden:
+
+| Datei | Für |
+|---|---|
+| `pdf2md-docker-image-amd64.tar.gz` | Intel/AMD (die meisten PCs und Server) |
+| `pdf2md-docker-image-arm64.tar.gz` | Apple Silicon (M1–M4), ARM-Server, Raspberry Pi |
+
+Auf dem Offline-Rechner:
 
 ```bash
-docker load -i pdf2md-docker-image.tar.gz
-docker run -d -p 8000:8000 --name pdf2md pdf2md:latest
+docker load -i pdf2md-docker-image-arm64.tar.gz
+docker run -d -p 8000:8000 --name pdf2md \
+  -e FOLDER_ROOTS=/dokumente -v ~/Dokumente:/dokumente \
+  pdf2md:latest
 ```
 
-Oder mit dem `docker-compose.yml` aus dem Repo: `docker compose up -d --no-build`.
+`~/Dokumente` durch den Ordner ersetzen, dessen Dateien umgewandelt werden sollen – die
+Markdown-Dateien landen direkt neben den Originalen. Alternativ mit dem `docker-compose.yml`
+aus dem Repo: `docker compose up -d --no-build`.
 
 ## Pakete selbst bauen
 
@@ -58,7 +68,7 @@ alle Zielsysteme lassen sich von jedem System aus bauen):
 ```bash
 python scripts/build_offline.py                 # alle Plattformen
 python scripts/build_offline.py windows-x64     # nur eine Plattform
-python scripts/build_offline.py --docker        # zusätzlich Docker-Image (Docker nötig)
+python scripts/build_offline.py --docker        # zusätzlich Docker-Image (Docker nötig, Architektur des Build-Rechners)
 ```
 
 Ergebnis liegt in `dist/`.

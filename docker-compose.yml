@@ -6,14 +6,23 @@ services:
     ports:
       - "8000:8000"
     environment:
-      # Optional: Ergebnisse zusätzlich in ./output ablegen (z.B. Ordner, den dein LLM-Tool einliest)
+      # Ordner-Modus: nur diese Ordner (im Container) dürfen umgewandelt werden
+      - FOLDER_ROOTS=/dokumente
+      # Optional: Upload-Ergebnisse zusätzlich in ./output ablegen
       - OUTPUT_DIR=/output
       # Optional: Bildbeschreibung per Ollama auf dem Host
       - VISION_API=ollama
       - VISION_URL=http://host.docker.internal:11434
       - VISION_MODEL=qwen2.5vl:7b
     volumes:
+      # Deinen Dokumente-Ordner hier eintragen (links: Pfad auf deinem Rechner).
+      # Die Markdown-Dateien werden direkt daneben gespeichert.
+      - ./dokumente:/dokumente
       - ./output:/output
+      - pdf2md-data:/data
     extra_hosts:
       - "host.docker.internal:host-gateway"
     restart: unless-stopped
+
+volumes:
+  pdf2md-data:

@@ -10,44 +10,130 @@
 <body>
 <header>
   <h1>PDF <span class="arrow">→</span> Markdown</h1>
-  <p class="sub">PDFs (inkl. Bilder, Tabellen und gescannter Seiten) in Markdown für lokale LLMs umwandeln.</p>
+  <p class="sub">PDF, Word, PowerPoint, Excel, HTML und E-Mails in Markdown für lokale LLMs umwandeln – komplett offline.</p>
 </header>
 
 <main>
   <section class="card">
-    <label id="drop" class="drop" for="file">
-      <input id="file" type="file" accept="application/pdf,.pdf" multiple hidden>
-      <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4m0 0-4 4m4-4 4 4"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
-      <strong>PDF-Dateien hierher ziehen</strong>
-      <span>oder klicken zum Auswählen – mehrere Dateien möglich</span>
-    </label>
-    <ul id="filelist" class="filelist"></ul>
+    <div class="modes" role="tablist">
+      <button class="mode active" data-mode="upload" role="tab">Dateien hochladen</button>
+      <button class="mode" data-mode="folder" role="tab">Ordner umwandeln</button>
+    </div>
 
-    <details class="options" open>
+    <!-- Upload -->
+    <div id="panel-upload" class="panel">
+      <label id="drop" class="drop" for="file">
+        <input id="file" type="file" multiple hidden>
+        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4m0 0-4 4m4-4 4 4"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+        <strong>Dateien hierher ziehen</strong>
+        <span>oder klicken zum Auswählen – mehrere Dateien möglich<br><small id="accepted"></small></span>
+      </label>
+      <ul id="filelist" class="filelist"></ul>
+    </div>
+
+    <!-- Ordner -->
+    <div id="panel-folder" class="panel" hidden>
+      <p id="folder-disabled" class="note warn" hidden>Der Ordner-Modus ist deaktiviert. Im Docker-Betrieb muss ein Ordner eingebunden und <code>FOLDER_ROOTS</code> gesetzt werden (siehe README).</p>
+      <label class="field">Ordner
+        <div class="row">
+          <input id="folder-path" type="text" placeholder="/Users/name/Dokumente oder C:\Daten\Handbücher" spellcheck="false" autocomplete="off">
+          <button id="browse" type="button">Durchsuchen …</button>
+        </div>
+      </label>
+      <div class="field">Dateitypen
+        <div id="types" class="chips"></div>
+      </div>
+      <div class="checks">
+        <label class="check"><input type="checkbox" id="recursive" checked> <span>Unterordner einbeziehen</span></label>
+        <label class="check"><input type="checkbox" id="only_new" checked> <span>Nur neue oder geänderte Dateien (bereits umgewandelte überspringen)</span></label>
+      </div>
+      <p class="note">Das Markdown wird <strong>neben der Originaldatei</strong> gespeichert: <code>bericht.pdf</code> → <code>bericht.md</code> (+ <code>bericht_images/</code>). Vorhandene eigene .md-Dateien werden nie überschrieben.</p>
+      <p id="scan-result" class="scan" aria-live="polite"></p>
+    </div>
+
+    <details class="options">
       <summary>Optionen</summary>
       <div class="grid">
-        <label>Bilder
+        <label class="field">Bilder
           <select id="image_mode">
-            <option value="files">Als Dateien (ZIP mit images/-Ordner)</option>
+            <option value="files">Als Dateien (Ordner neben dem Markdown)</option>
             <option value="embed">In Markdown einbetten (Base64)</option>
             <option value="none">Weglassen</option>
           </select>
         </label>
+        <label class="field">Tabellen
+          <select id="table_format">
+            <option value="markdown">Markdown-Tabellen</option>
+            <option value="html">HTML-Tabellen (besser bei komplexen PDF-Tabellen)</option>
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" id="front_matter" checked> <span>Metadaten-Kopf (Titel, Autor, Datum, Quelle)</span></label>
+        <label class="check"><input type="checkbox" id="page_markers" checked> <span>Seitenzahlen markieren (für Quellenangaben)</span></label>
+        <label class="check"><input type="checkbox" id="chunks"> <span>Abschnitte für RAG erzeugen (<code>.chunks.jsonl</code>)</span></label>
+        <label class="field" id="chunk-size-field">Max. Zeichen pro Abschnitt
+          <input type="number" id="chunk_size" value="2000" min="300" max="20000" step="100">
+        </label>
         <label class="check"><input type="checkbox" id="ocr" checked> <span>OCR für gescannte Seiten und Text in Bildern</span></label>
-        <label class="check"><input type="checkbox" id="strip_header_footer"> Kopf- und Fußzeilen entfernen</label>
-        <label class="check"><input type="checkbox" id="page_separators"> Seitentrenner einfügen</label>
-        <label class="check"><input type="checkbox" id="describe_images"> <span>Bilder per lokalem Vision-Modell beschreiben (z.B. Ollama) <small id="vision_info"></small></span></label>
+        <label class="check"><input type="checkbox" id="strip_header_footer"> <span>Kopf- und Fußzeilen entfernen (PDF)</span></label>
+        <label class="check"><input type="checkbox" id="describe_images"> <span>Bilder per lokalem Vision-Modell beschreiben <small id="vision_info"></small></span></label>
+        <label class="field">PDF-Passwort (optional)
+          <input type="password" id="password" autocomplete="off" placeholder="für verschlüsselte PDFs">
+        </label>
       </div>
     </details>
 
-    <button id="convert" class="primary" disabled>Umwandeln</button>
-    <p id="status" class="status" role="status"></p>
+    <div class="row actions-row">
+      <button id="convert" class="primary" disabled>Umwandeln</button>
+      <p id="status" class="status" role="status"></p>
+    </div>
+  </section>
+
+  <!-- Fortschritt -->
+  <section id="progress" class="card" hidden>
+    <div class="progress-head">
+      <div>
+        <h2 id="progress-title">Umwandlung läuft</h2>
+        <p id="progress-text" class="meta"></p>
+      </div>
+      <button id="cancel" class="danger">Abbrechen</button>
+    </div>
+    <div class="bar"><div id="bar-total"></div></div>
+    <p id="current" class="meta current"></p>
+    <div class="bar thin"><div id="bar-current"></div></div>
   </section>
 
   <section id="results"></section>
+
+  <section class="card history">
+    <div class="results-head">
+      <h2>Verlauf</h2>
+      <button id="history-refresh" class="small">Aktualisieren</button>
+    </div>
+    <ul id="history" class="history-list"></ul>
+  </section>
 </main>
 
 <footer>Läuft komplett lokal – keine Daten verlassen deinen Rechner.</footer>
+
+<!-- Ordner-Browser -->
+<dialog id="browser">
+  <form method="dialog" class="browser">
+    <div class="browser-head">
+      <h2>Ordner wählen</h2>
+      <button value="cancel" class="small" aria-label="Schließen">✕</button>
+    </div>
+    <div id="locations" class="chips"></div>
+    <div class="row">
+      <button type="button" id="up" class="small">↑ Übergeordnet</button>
+      <code id="browser-path" class="path"></code>
+    </div>
+    <ul id="dirs" class="dirs"></ul>
+    <div class="row end">
+      <button value="cancel">Abbrechen</button>
+      <button id="choose" value="ok" class="primary">Diesen Ordner wählen</button>
+    </div>
+  </form>
+</dialog>
 
 <template id="doc-tpl">
   <article class="card doc">
@@ -60,9 +146,14 @@
         <button class="copy">Kopieren</button>
         <a class="btn dl-md">.md</a>
         <a class="btn dl-zip">.zip (mit Bildern)</a>
+        <a class="btn dl-chunks">Abschnitte</a>
       </div>
     </div>
     <ul class="warnings"></ul>
+    <form class="pw-retry" hidden>
+      <input type="password" placeholder="PDF-Passwort" required autocomplete="off">
+      <button class="primary small">Mit Passwort erneut versuchen</button>
+    </form>
     <div class="tabs" role="tablist">
       <button class="tab active" data-view="preview">Vorschau</button>
       <button class="tab" data-view="raw">Markdown</button>

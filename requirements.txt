@@ -2,6 +2,8 @@ pymupdf4llm>=1.0.0
 fastapi>=0.110
 uvicorn>=0.29
 python-multipart>=0.0.9
+# Word, PowerPoint, Excel, HTML, Outlook-Mails
+markitdown[docx,pptx,xlsx,xls,outlook]>=0.1.2
 # OCR für gescannte Seiten / Text in Bildern (ohne Tesseract-Installation)
 rapidocr>=3.0
 onnxruntime>=1.17

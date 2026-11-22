@@ -1,75 +1,119 @@
 # PDF → Markdown
 
-Lokale Web-App, die PDF-Dateien in sauberes **Markdown** umwandelt – ideal, um lokale LLMs
-(Ollama, LM Studio, Open WebUI, AnythingLLM, GPT4All …) mit eigenen Dokumenten anzureichern.
+Lokale Web-App, die **PDF, Word, PowerPoint, Excel, HTML und E-Mails** in sauberes **Markdown**
+umwandelt – ideal, um lokale LLMs (Ollama, LM Studio, Open WebUI, AnythingLLM, GPT4All …) mit
+eigenen Dokumenten anzureichern. Läuft **komplett offline**.
 
 ![Screenshot](docs/screenshot.png)
 
 ## Was sie kann
 
-- **Text, Überschriften, Listen, Tabellen** → Markdown (Layout-Erkennung via PyMuPDF4LLM)
-- **Bilder & Grafiken** werden extrahiert – als Dateien (`images/`-Ordner im ZIP), Base64-eingebettet oder weggelassen
+- **Ganze Ordner umwandeln** – inkl. Unterordnern; das Markdown landet **neben der Originaldatei**
+  (`bericht.pdf` → `bericht.md`). Pfad eintippen oder per Ordner-Browser wählen, Dateitypen auswählen.
+  Bereits umgewandelte Dateien werden übersprungen, eigene `.md`-Dateien nie überschrieben.
+- **Dateien hochladen** – mehrere auf einmal, Vorschau, Download als `.md` oder `.zip`
+- **Formate:** PDF, Word (`.docx`), PowerPoint (`.pptx`), Excel (`.xlsx`, `.xls`), HTML, E-Mail
+  (`.eml` inkl. Anhängen, Outlook `.msg`)
+- **Bilder & Grafiken** werden extrahiert – als Dateien (`bericht_images/`), Base64-eingebettet oder weggelassen
 - **OCR** für gescannte Seiten und Text in Bildern (RapidOCR – keine Zusatzinstallation nötig)
-- **Bildbeschreibungen per lokalem Vision-Modell** (optional): Ein Modell wie `qwen2.5vl` oder `llava`
-  beschreibt jedes Bild als Text – so „sieht“ auch ein reines Text-LLM, was auf Diagrammen und Fotos ist
-- Mehrere PDFs auf einmal, Vorschau, Kopieren, Download als `.md` oder `.zip`
-- Läuft **komplett lokal und offline** – keine Daten verlassen deinen Rechner
+- **Metadaten-Kopf** (YAML): Titel, Autor, Datum, Quelle, Seitenzahl – damit das LLM Quellen nennen kann
+- **Seitenmarkierungen** `<!-- Seite 12 -->` / `<!-- Folie 3 -->` – Antworten im Original nachprüfen
+- **Abschnitte für RAG** (`bericht.chunks.jsonl`): an Überschriften geteilt, mit Überschriften-Pfad und Seiten
+- **Tabellen** als Markdown oder HTML (besser bei komplexen Tabellen)
+- **Bildbeschreibungen per lokalem Vision-Modell** (optional): z.B. `qwen2.5vl` beschreibt jedes Bild als Text
+- **Passwortgeschützte PDFs**: Passwort angeben oder nachträglich eingeben und erneut versuchen
+- **Fortschritt pro Seite**, Abbrechen, **Verlauf** der letzten Umwandlungen (bleibt nach Neustart erhalten)
 
 ## Starten
 
 ### Ohne Internet (Offline-Paket) – empfohlen
 
-Unter **Releases** gibt es fertige Pakete für Windows, Linux und macOS, die ein portables
-Python und alle Abhängigkeiten enthalten. Herunterladen, auf den Offline-Rechner kopieren,
-entpacken, `start.bat` bzw. `./start.sh` starten – fertig. Kein Internet, keine Installation,
-kein Python nötig. Details: **[OFFLINE.md](OFFLINE.md)**.
+Unter **Releases** gibt es fertige Pakete für Windows, Linux und macOS mit portablem Python und
+allen Abhängigkeiten. Herunterladen, auf den Offline-Rechner kopieren, entpacken,
+`start.bat` bzw. `./start.sh` starten – kein Internet, keine Installation, kein Python nötig.
+Details: **[OFFLINE.md](OFFLINE.md)**.
 
-### Variante 1: Doppelklick (Python 3.10+ und Internet beim ersten Start erforderlich)
+### Aus dem Quellcode (Python 3.10+ und Internet beim ersten Start)
 
 | System | Start |
 |---|---|
 | Windows | `start.bat` doppelklicken |
 | macOS / Linux | `./start.sh` im Terminal |
 
-Beim ersten Start wird automatisch eine virtuelle Umgebung eingerichtet (ca. 1–2 Minuten).
-Danach öffnet sich der Browser auf <http://localhost:8000>.
+Der Browser öffnet sich auf <http://localhost:8000>.
 
-### Variante 2: Docker
+### Docker
+
+In `docker-compose.yml` den Ordner mit deinen Dokumenten eintragen (Standard: `./dokumente`), dann:
 
 ```bash
 docker compose up -d
 ```
 
-Dann <http://localhost:8000> öffnen. Ergebnisse werden zusätzlich im Ordner `./output` abgelegt –
-diesen Ordner kannst du direkt in dein LLM-Tool einbinden.
+Im Ordner-Modus der Oberfläche `/dokumente` wählen – die Markdown-Dateien erscheinen direkt neben
+deinen Originalen. Offline-Images für Intel/AMD **und** Apple Silicon/ARM gibt es unter Releases.
 
-### Variante 3: Kommandozeile (Stapelverarbeitung)
+### Kommandozeile
 
 ```bash
-python -m app.cli meine_pdfs/ -o output/
+# ganzen Ordner umwandeln, Markdown neben die Originale (nur neue/geänderte Dateien)
+python -m app.cli ~/Dokumente --types pdf,word,powerpoint --chunks
+
+# alle Formate, alles neu
+python -m app.cli /daten/handbuecher --types all --force
+
+# einzelne Dateien in einen Ausgabeordner
+python -m app.cli bericht.pdf folien.pptx -o ausgabe/
 ```
 
-Optionen: `--embed` (Bilder einbetten), `--no-images`, `--no-ocr`, `--page-separators`,
-`--strip-header-footer`, `--describe-images`.
+Im Offline-Paket statt `python` das mitgelieferte nutzen: `python/bin/python3 -m app.cli …`
+(Windows: `python\python.exe -m app.cli …`). Alle Optionen: `--help`.
+
+## Ausgabe
+
+Für `bericht.pdf`:
+
+```
+bericht.pdf
+bericht.md              ← Markdown
+bericht_images/         ← Bilder (bild-001.png, …)
+bericht.chunks.jsonl    ← Abschnitte für RAG (optional)
+```
+
+Liegen `bericht.pdf` und `bericht.docx` im selben Ordner, heißen die Ergebnisse
+`bericht.pdf.md` und `bericht.docx.md`.
+
+```markdown
+---
+title: "Jahresbericht 2024"
+author: "Max Muster"
+created: "2024-03-01"
+source: "bericht.pdf"
+source_type: "pdf"
+pages: 12
+converted: "2026-11-22T10:15:00"
+converter: "pdf2md"
+---
+
+<!-- Seite 1 -->
+
+# Jahresbericht 2024
+…
+```
+
+Eine Zeile in `bericht.chunks.jsonl`:
+
+```json
+{"id": "bericht.pdf#4", "source": "bericht.pdf", "chunk": 4, "headings": ["Finanzen", "Umsatz"], "page_start": 5, "page_end": 6, "text": "## Umsatz\n\n…"}
+```
 
 ## Bildbeschreibung mit lokalem Vision-Modell
 
-1. Ollama installieren und ein Vision-Modell laden:
-   ```bash
-   ollama pull qwen2.5vl:7b
-   ```
+1. Ollama installieren und ein Vision-Modell laden: `ollama pull qwen2.5vl:7b`
 2. In der Web-App „Bilder per lokalem Vision-Modell beschreiben“ anhaken.
 
-Unter jedem Bild landet dann im Markdown ein Block:
-
-```markdown
-![Umsatzentwicklung 2020–2024](images/bericht.pdf-0003-01.png)
-
-> **Bildbeschreibung:**
-> Balkendiagramm: Umsatz stieg von 1,2 Mio. € (2020) auf 3,4 Mio. € (2024) …
-```
-
-Andere Server (LM Studio, llama.cpp, vLLM) über die OpenAI-kompatible API:
+Unter jedem Bild landet dann ein Block `> **Bildbeschreibung:** …`. Andere Server (LM Studio,
+llama.cpp, vLLM) über die OpenAI-kompatible API:
 
 ```bash
 VISION_API=openai VISION_URL=http://localhost:1234/v1 VISION_MODEL=qwen2.5-vl-7b ./start.sh
@@ -81,31 +125,40 @@ VISION_API=openai VISION_URL=http://localhost:1234/v1 VISION_MODEL=qwen2.5-vl-7b
 |---|---|---|
 | `PORT` | `8000` | Port der Web-App |
 | `HOST` | `127.0.0.1` | `0.0.0.0` für Zugriff aus dem Netzwerk |
-| `OUTPUT_DIR` | – | Ergebnisse zusätzlich in diesen Ordner schreiben |
-| `MAX_UPLOAD_MB` | `200` | Maximale Dateigröße |
-| `JOB_TTL_MINUTES` | `120` | Temporäre Ergebnisse werden danach gelöscht |
+| `FOLDER_ROOTS` | – | Erlaubte Ordner für den Ordner-Modus (mehrere mit `:` bzw. `;` unter Windows). Pflicht, wenn `HOST` nicht lokal ist |
+| `FOLDER_MODE` | an | `off` schaltet den Ordner-Modus ab |
+| `OUTPUT_DIR` | – | Upload-Ergebnisse zusätzlich in diesen Ordner schreiben |
+| `MAX_UPLOAD_MB` | `200` | Maximale Dateigröße beim Upload |
+| `JOB_TTL_MINUTES` | `10080` (7 Tage) | Verlauf/Upload-Ergebnisse werden danach gelöscht |
+| `DATA_DIR` | Temp-Ordner | Ablage für Verlauf und Upload-Ergebnisse |
 | `NO_BROWSER` | – | Beliebiger Wert: Browser nicht automatisch öffnen |
 | `VISION_API` | `ollama` | `ollama` oder `openai` |
 | `VISION_URL` | `http://localhost:11434` | Adresse des Vision-Servers |
 | `VISION_MODEL` | `qwen2.5vl:7b` | Modellname |
 | `VISION_PROMPT` | (deutscher Standardprompt) | Eigener Prompt für Bildbeschreibungen |
 
+**Sicherheit:** Der Ordner-Modus kann Dateien auf dem Rechner lesen und schreiben. Er ist deshalb
+nur aktiv, wenn die App lokal läuft (`127.0.0.1`) oder `FOLDER_ROOTS` gesetzt ist.
+
 ## Tipps für LLM-Nutzung
 
-- **Bilder als Dateien** ist der beste Standard: Das Markdown bleibt schlank, die Bilder liegen daneben.
-  Base64-Einbettung bläht Dateien stark auf und ist für die meisten RAG-Tools ungeeignet.
-- Text-LLMs können Bilder nicht lesen – für Diagramme, Screenshots oder Fotos die **Bildbeschreibung**
-  aktivieren.
-- **Kopf-/Fußzeilen entfernen** reduziert wiederholtes Rauschen (Seitenzahlen, Firmenname), kann aber
-  bei ungewöhnlichen Layouts auch echten Inhalt erwischen – im Zweifel aus lassen.
+- **Bilder als Dateien** ist der beste Standard; Base64-Einbettung bläht Dateien stark auf.
+- Text-LLMs können Bilder nicht lesen – für Diagramme und Fotos die **Bildbeschreibung** aktivieren.
+- **Abschnitte (JSONL)** sind für eigene RAG-Pipelines gedacht; Tools wie Open WebUI oder
+  AnythingLLM lesen die `.md`-Dateien direkt und teilen selbst.
+- **Kopf-/Fußzeilen entfernen** reduziert Rauschen, kann bei ungewöhnlichen Layouts aber echten Inhalt erwischen.
 
 ## API
 
 ```bash
-curl -F files=@dokument.pdf -F image_mode=files http://localhost:8000/api/convert
+# Upload
+curl -F files=@dokument.pdf -F chunks=true http://localhost:8000/api/upload        # → {"job_id": …}
+# Ordner
+curl -F path=/daten/docs -F types=pdf,word http://localhost:8000/api/folder        # → {"job_id": …}
+# Status / Ergebnis
+curl http://localhost:8000/api/jobs/<job_id>
+curl http://localhost:8000/api/jobs/<job_id>/items/0/markdown
 ```
-
-Antwort: JSON mit `job_id` und Markdown je Dokument. ZIP-Download: `GET /api/jobs/<job_id>/download`.
 
 ## Lizenz
 

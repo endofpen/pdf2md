@@ -12,7 +12,7 @@ Ergebnis in ./dist/:
     pdf2md-offline-linux-x64.tar.gz     entpacken, ./start.sh
     pdf2md-offline-linux-arm64.tar.gz
     pdf2md-offline-macos-arm64.tar.gz
-    pdf2md-docker-image.tar.gz          docker load -i ... (nur mit --docker)
+    pdf2md-docker-image-<arch>.tar.gz   docker load -i ... (nur mit --docker, Architektur des Build-Rechners)
 
 Jedes Paket enthält ein portables Python (python-build-standalone) und alle
 Abhängigkeiten inkl. OCR-Modelle. Auf dem Zielrechner muss nichts installiert sein.
@@ -158,7 +158,10 @@ def build_docker() -> Path:
     print("\n== docker ==")
     DIST.mkdir(exist_ok=True)
     run(["docker", "build", "-t", "pdf2md:latest", str(ROOT)])
-    out = DIST / "pdf2md-docker-image.tar.gz"
+    import platform
+
+    arch = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}.get(platform.machine().lower(), platform.machine().lower())
+    out = DIST / f"pdf2md-docker-image-{arch}.tar.gz"
     print("  $ docker save pdf2md:latest | gzip >", out.name)
     import gzip
 
@@ -175,14 +178,16 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("targets", nargs="*", help=f"{', '.join(TARGETS)} (Standard: alle)")
     ap.add_argument("--docker", action="store_true", help="zusätzlich Docker-Image als .tar.gz exportieren")
+    ap.add_argument("--only-docker", action="store_true", help="nur das Docker-Image bauen und exportieren")
     args = ap.parse_args()
     unknown = set(args.targets) - set(TARGETS)
     if unknown:
         ap.error(f"Unbekannte Plattform(en): {', '.join(sorted(unknown))}")
     os.chdir(ROOT)
-    for t in args.targets or TARGETS:
-        build_target(t)
-    if args.docker:
+    if not args.only_docker:
+        for t in args.targets or TARGETS:
+            build_target(t)
+    if args.docker or args.only_docker:
         build_docker()
     print("\nFertig. Die Dateien in dist/ auf den Offline-Rechner kopieren (z.B. per USB-Stick).")
 

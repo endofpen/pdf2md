@@ -1,8 +1,10 @@
-"""Smoke-Test: konvertiert tests/sample.pdf (Text, Tabelle, Bild, gescannte Seite).
+"""Smoke-Test: wandelt die Beispieldateien in tests/ um und prüft die wichtigsten Funktionen.
 
     python tests/smoke_test.py
 """
 
+import json
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -10,26 +12,64 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from app.converter import Options, convert_pdf  # noqa: E402
+from app.converter import Options, PasswordRequired, convert_file, is_generated  # noqa: E402
+from app.folders import find_files, plan_targets  # noqa: E402
+
+SAMPLES = ROOT / "tests"
+results: dict[str, bool] = {}
+
+
+def check(name: str, ok: bool) -> None:
+    results[name] = bool(ok)
+    print(("OK   " if ok else "FAIL ") + name)
 
 
 def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
-        res = convert_pdf(ROOT / "tests" / "sample.pdf", Path(tmp), Options(), "sample.pdf")
-        md = res.markdown
-        print(md)
-        checks = {
-            "Überschrift": "# Testdokument Überschrift" in md,
-            "Umlaute": "äöü ß" in md,
-            "Tabelle": "|Name|Wert|" in md,
-            "Bild extrahiert": len(res.images) >= 1 and (Path(tmp) / "images" / res.images[0]).is_file(),
-            "OCR (gescannte Seite)": "Gescannter Vertrag" in md,
-        }
-        for name, ok in checks.items():
-            print(("OK   " if ok else "FAIL ") + name)
-        if not all(checks.values()):
-            sys.exit(1)
-        print("Alle Checks bestanden.")
+        tmp = Path(tmp)
+        for f in SAMPLES.glob("sample.*"):
+            shutil.copy2(f, tmp / f.name)
+        (tmp / "unter").mkdir()
+        shutil.copy2(SAMPLES / "sample.pptx", tmp / "unter" / "folien.pptx")
+
+        # Ordner-Modus: Ziele neben den Originalen, Namenskollision sample.pdf/sample.docx
+        files = find_files(tmp, ["pdf", "word", "powerpoint", "excel", "email"])
+        targets = plan_targets(files)
+        check("Ordner rekursiv durchsucht", any(f.parent.name == "unter" for f in files))
+        check("Namenskollision aufgelöst", targets[tmp / "sample.pdf"].name == "sample.pdf.md")
+
+        opts = Options(chunks=True)
+        pdf = convert_file(tmp / "sample.pdf", targets[tmp / "sample.pdf"], opts)
+        md = pdf.markdown
+        check("PDF: Überschrift + Umlaute", "Testdokument Überschrift" in md and "äöü ß" in md)
+        check("PDF: Tabelle", "|Name|Wert|" in md)
+        check("PDF: Bild extrahiert", pdf.images and (tmp / "sample.pdf_images" / pdf.images[0]).is_file())
+        check("PDF: OCR (gescannte Seite)", "Gescannter Vertrag" in md)
+        check("PDF: Seitenmarkierungen", "<!-- Seite 3 -->" in md)
+        check("PDF: Metadaten-Kopf", md.startswith("---\n") and is_generated(pdf.md_path))
+        chunks = [json.loads(l) for l in (tmp / "sample.pdf.chunks.jsonl").read_text(encoding="utf-8").splitlines()]
+        check("PDF: RAG-Abschnitte mit Seiten", chunks and chunks[-1]["page_start"] == 3)
+
+        docx = convert_file(tmp / "sample.docx", targets[tmp / "sample.docx"], Options())
+        check("Word: Text + Bild", "Kapitel Eins" in docx.markdown and len(docx.images) == 1)
+        pptx = convert_file(tmp / "unter" / "folien.pptx", targets[tmp / "unter" / "folien.pptx"], Options())
+        check("PowerPoint: Folien", "<!-- Folie 2 -->" in pptx.markdown and pptx.md_path.parent.name == "unter")
+        xlsx = convert_file(tmp / "sample.xlsx", targets[tmp / "sample.xlsx"], Options())
+        check("Excel: Tabelle", "Umsatz" in xlsx.markdown and "2024" in xlsx.markdown)
+        eml = convert_file(tmp / "sample.eml", targets[tmp / "sample.eml"], Options())
+        check("E-Mail: Betreff + PDF-Anhang", "Angebot" in eml.markdown and "Anhang: angebot.pdf" in eml.markdown)
+
+        try:
+            convert_file(SAMPLES / "sample-passwort.pdf", tmp / "pw.md", Options())
+            check("PDF mit Passwort erkannt", False)
+        except PasswordRequired:
+            check("PDF mit Passwort erkannt", True)
+        pw = convert_file(SAMPLES / "sample-passwort.pdf", tmp / "pw.md", Options(password="geheim"))
+        check("PDF mit Passwort entschlüsselt", "Gescannter Vertrag" in pw.markdown)
+
+    if not all(results.values()):
+        sys.exit(1)
+    print(f"Alle {len(results)} Checks bestanden.")
 
 
 if __name__ == "__main__":

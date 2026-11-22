@@ -20,7 +20,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Offline-Pakete bauen
-        run: python scripts/build_offline.py --docker
+        run: python scripts/build_offline.py
       - uses: actions/upload-artifact@v4
         with: { name: windows-x64, path: dist/pdf2md-offline-windows-x64.zip, compression-level: 0 }
       - uses: actions/upload-artifact@v4
@@ -29,8 +29,6 @@ jobs:
         with: { name: linux-arm64, path: dist/pdf2md-offline-linux-arm64.tar.gz, compression-level: 0 }
       - uses: actions/upload-artifact@v4
         with: { name: macos-arm64, path: dist/pdf2md-offline-macos-arm64.tar.gz, compression-level: 0 }
-      - uses: actions/upload-artifact@v4
-        with: { name: docker, path: dist/pdf2md-docker-image.tar.gz, compression-level: 0 }
 
   test:
     needs: build
@@ -107,22 +105,32 @@ jobs:
           cat server.log
           grep -q "Gescannter Vertrag" result.json && echo "Webserver OK"
 
-  docker-test:
-    needs: build
-    runs-on: ubuntu-latest
+  docker:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, arch: amd64 }
+          - { os: ubuntu-24.04-arm, arch: arm64 }
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-        with: { sparse-checkout: tests }
-      - uses: actions/download-artifact@v4
-        with: { name: docker }
-      - name: Image laden und ohne Netzwerk testen
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Image bauen und exportieren (nativ ${{ matrix.arch }})
+        run: python scripts/build_offline.py --only-docker
+      - name: Image ohne Netzwerk testen
         run: |
-          docker load -i pdf2md-docker-image.tar.gz
+          docker image rm pdf2md:latest
+          docker load -i dist/pdf2md-docker-image-${{ matrix.arch }}.tar.gz
           docker run --rm --network none -v "$PWD/tests:/srv/tests:ro" pdf2md:latest python tests/smoke_test.py
+      - uses: actions/upload-artifact@v4
+        with: { name: "docker-${{ matrix.arch }}", path: "dist/pdf2md-docker-image-${{ matrix.arch }}.tar.gz", compression-level: 0 }
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, docker-test]
+    needs: [test, docker]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -139,6 +147,7 @@ jobs:
             | `pdf2md-offline-linux-x64.tar.gz` | Linux (x86_64) | `tar xzf …` → `./pdf2md/start.sh` |
             | `pdf2md-offline-linux-arm64.tar.gz` | Linux (ARM64) | `tar xzf …` → `./pdf2md/start.sh` |
             | `pdf2md-offline-macos-arm64.tar.gz` | macOS (Apple Silicon) | `tar xzf …` → `./pdf2md/start.sh` |
-            | `pdf2md-docker-image.tar.gz` | Docker | `docker load -i …` → `docker run -p 8000:8000 pdf2md:latest` |
+            | `pdf2md-docker-image-amd64.tar.gz` | Docker auf Intel/AMD | `docker load -i …` → `docker run -p 8000:8000 pdf2md:latest` |
+            | `pdf2md-docker-image-arm64.tar.gz` | Docker auf Apple Silicon / ARM | `docker load -i …` → `docker run -p 8000:8000 pdf2md:latest` |
 
             Danach http://localhost:8000 öffnen. Details: siehe OFFLINE.md.
