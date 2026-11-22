@@ -18,6 +18,7 @@ from dataclasses import fields
 from pathlib import Path
 
 from .converter import CancelledError, Options, PasswordRequired, convert_file
+from .diagnostics import log
 
 
 class Job:
@@ -46,7 +47,9 @@ class Job:
         with self.lock:
             data = json.loads(json.dumps(self.data))
         data.pop("password", None)
+        data.pop("error_trace", None)
         for item in data["items"]:
+            item.pop("traceback", None)
             item.pop("src", None) if data["kind"] == "upload" else None
             item.pop("password", None)
         return data
@@ -158,7 +161,7 @@ class JobManager:
                 raise RuntimeError("Job läuft noch")
             for it in job.data["items"]:
                 if (idx is None and it["status"] in ("error", "cancelled")) or it["idx"] == idx:
-                    it.update(status="pending", error=None, warnings=[], progress=[0, 0], needs_password=False)
+                    it.update(status="pending", error=None, warnings=[], progress=[0, 0], needs_password=False, traceback=None)
                     if password:
                         it["password"] = password
             job.data["state"] = "queued"
@@ -182,9 +185,10 @@ class JobManager:
             try:
                 self._run(job)
             except Exception:
-                traceback.print_exc()
+                log.exception("Job %s abgebrochen", job_id[:8])
                 with job.lock:
                     job.data["state"] = "error"
+                    job.data["error_trace"] = traceback.format_exc()
                 job.save()
 
     def _run(self, job: Job) -> None:
@@ -192,6 +196,7 @@ class JobManager:
             job.data["state"] = "running"
             opts_data = {f.name: job.data["options"][f.name] for f in fields(Options) if f.name in job.data["options"]}
         job.save()
+        log.info("Job %s gestartet (%s, %d Dateien)", job.id[:8], job.data["kind"], len(job.data["items"]))
 
         for item in job.data["items"]:
             if item["status"] != "pending":
@@ -240,8 +245,14 @@ class JobManager:
                 with job.lock:
                     item.update(status="error", error=str(exc), needs_password=True)
             except Exception as exc:
+                log.exception("Job %s: Fehler bei %s", job.id[:8], Path(item["filename"]).name)
+                try:
+                    size = Path(item["src"]).stat().st_size
+                except OSError:
+                    size = None
                 with job.lock:
-                    item.update(status="error", error=str(exc) or exc.__class__.__name__)
+                    item.update(status="error", error=str(exc) or exc.__class__.__name__,
+                                traceback=traceback.format_exc(), size=size)
             job.save()
 
         with job.lock:
@@ -254,6 +265,10 @@ class JobManager:
                 job.data["state"] = "done"
             job.data["current"] = None
             job.data["finished"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+            counts: dict[str, int] = {}
+            for it in job.data["items"]:
+                counts[it["status"]] = counts.get(it["status"], 0) + 1
+        log.info("Job %s beendet: %s", job.id[:8], counts)
         job.save()
 
     def _cleanup_loop(self) -> None:

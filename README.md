@@ -23,6 +23,11 @@ eigenen Dokumenten anzureichern. Läuft **komplett offline**.
 - **Bildbeschreibungen per lokalem Vision-Modell** (optional): z.B. `qwen2.5vl` beschreibt jedes Bild als Text
 - **Passwortgeschützte PDFs**: Passwort angeben oder nachträglich eingeben und erneut versuchen
 - **Fortschritt pro Seite**, Abbrechen, **Verlauf** der letzten Umwandlungen (bleibt nach Neustart erhalten)
+- **Fehlerbericht zum Weitergeben:** Bei Fehlern lädt „Fehlerbericht“ eine Markdown-Datei mit Umgebung,
+  Paketversionen, Fehlermeldungen samt Traceback und Protokoll herunter – ohne Dokumentinhalte und
+  Passwörter, der eigene Benutzerordner wird durch `~` ersetzt. Einfach an ein
+  [GitHub-Issue](https://github.com/endofpen/pdf2md/issues/new) anhängen.
+- **Hell, dunkel oder wie das System** – umschaltbar oben rechts
 
 ## Starten
 
@@ -130,7 +135,7 @@ VISION_API=openai VISION_URL=http://localhost:1234/v1 VISION_MODEL=qwen2.5-vl-7b
 | `OUTPUT_DIR` | – | Upload-Ergebnisse zusätzlich in diesen Ordner schreiben |
 | `MAX_UPLOAD_MB` | `200` | Maximale Dateigröße beim Upload |
 | `JOB_TTL_MINUTES` | `10080` (7 Tage) | Verlauf/Upload-Ergebnisse werden danach gelöscht |
-| `DATA_DIR` | Temp-Ordner | Ablage für Verlauf und Upload-Ergebnisse |
+| `DATA_DIR` | Temp-Ordner | Ablage für Verlauf, Upload-Ergebnisse und Protokoll (`logs/pdf2md.log`) |
 | `NO_BROWSER` | – | Beliebiger Wert: Browser nicht automatisch öffnen |
 | `VISION_API` | `ollama` | `ollama` oder `openai` |
 | `VISION_URL` | `http://localhost:11434` | Adresse des Vision-Servers |
@@ -158,6 +163,9 @@ curl -F path=/daten/docs -F types=pdf,word http://localhost:8000/api/folder     
 # Status / Ergebnis
 curl http://localhost:8000/api/jobs/<job_id>
 curl http://localhost:8000/api/jobs/<job_id>/items/0/markdown
+# Fehlerbericht (ein Job bzw. alle Jobs im Verlauf)
+curl -OJ http://localhost:8000/api/jobs/<job_id>/report
+curl -OJ http://localhost:8000/api/report
 ```
 
 ## Lizenz

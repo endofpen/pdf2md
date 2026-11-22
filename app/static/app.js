@@ -61,13 +61,24 @@ async function api(url, opts) {
   return data;
 }
 
+// ------------------------------------------------------------------ Darstellung
+const darkQuery = matchMedia("(prefers-color-scheme: dark)");
+function applyTheme(pref) {
+  const dark = pref === "dark" || (pref === "system" && darkQuery.matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  $$("[data-theme-pref]").forEach(b => b.setAttribute("aria-checked", String(b.dataset.themePref === pref)));
+}
+$$("[data-theme-pref]").forEach(b => b.onclick = () => { store.set("theme", b.dataset.themePref); applyTheme(b.dataset.themePref); });
+darkQuery.addEventListener("change", () => applyTheme(store.get("theme", "system")));
+applyTheme(store.get("theme", "system"));
+
 // ------------------------------------------------------------------ Start
 async function init() {
   try { info = await api("api/info"); } catch {}
   for (const t of info.file_types) for (const e of t.extensions) EXT_TYPE[e] = t.id;
   const exts = info.file_types.flatMap(t => t.extensions);
   $("#file").accept = exts.join(",");
-  $("#accepted").textContent = info.file_types.map(t => t.label).join(", ") + ` · max. ${info.max_upload_mb || 200} MB pro Datei`;
+  $("#accepted").textContent = info.file_types.map(t => t.label).join(", ") + `. Bis ${info.max_upload_mb || 200} MB pro Datei.`;
   if (info.vision) $("#vision_info").textContent = `${info.vision.model} via ${info.vision.api === "ollama" ? "Ollama" : "OpenAI-API"}`;
 
   const savedTypes = store.get("types", ["pdf", "word", "powerpoint"]);
@@ -155,7 +166,7 @@ const drop = $("#drop");
 function renderFiles() {
   $("#filelist-wrap").hidden = files.length === 0;
   const total = files.reduce((a, f) => a + f.size, 0);
-  $("#filelist-summary").textContent = `${files.length} Datei${files.length === 1 ? "" : "en"} · ${fmtSize(total)}`;
+  $("#filelist-summary").textContent = `${files.length} Datei${files.length === 1 ? "" : "en"}, zusammen ${fmtSize(total)}`;
   const list = $("#filelist");
   list.innerHTML = "";
   files.forEach((f, i) => {
@@ -218,7 +229,7 @@ function renderScan() {
   const s = lastScan;
   if (!s) return;
   const labels = Object.fromEntries(info.file_types.map(t => [t.id, t.label]));
-  const types = Object.entries(s.by_type).map(([t, n]) => `${n} ${labels[t] || t}`).join(" · ");
+  const types = Object.entries(s.by_type).map(([t, n]) => `${n} ${labels[t] || t}`).join(", ");
   const stats = [[s.total, "gefunden"], [scanTodo(s), "werden umgewandelt"]];
   if (s.current) stats.push([s.current, "bereits aktuell"]);
   if (s.foreign) stats.push([s.foreign, "eigene .md (geschützt)"]);
@@ -293,9 +304,8 @@ const FILE_STATE = {
 function dirSummary(nDirs, files, total) {
   const chosen = new Set(selectedTypes());
   const conv = files.filter(f => f.type && chosen.has(f.type)).length;
-  const parts = [`${nDirs} Ordner`, `${total} Datei${total === 1 ? "" : "en"}`];
-  if (total) parts.push(`<strong>${conv}${total > files.length ? "+" : ""} umwandelbar</strong>`);
-  return parts.join(" · ");
+  const text = `${nDirs} Ordner und ${total} Datei${total === 1 ? "" : "en"}`;
+  return total ? `${text}, davon <strong>${conv}${total > files.length ? "+" : ""} umwandelbar</strong>` : text;
 }
 
 // ------------------------------------------------------------------ Umwandeln
@@ -370,7 +380,7 @@ function renderProgress(job) {
   $("#progress-text").textContent = `${doneNow} von ${toDo} Datei${toDo === 1 ? "" : "en"}`;
   if (cur) {
     const [d, t] = cur.progress;
-    $("#current").textContent = cur.filename + (t > 1 ? ` · Seite ${Math.min(d + 1, t)} von ${t}` : "");
+    $("#current").textContent = cur.filename + (t > 1 ? `, Seite ${Math.min(d + 1, t)} von ${t}` : "");
   } else $("#current").textContent = "";
 }
 
@@ -383,7 +393,7 @@ function itemDetails(it) {
     if (it.images) p.push(n(it.images, "Bild", "Bilder"));
     if (it.chunks) p.push(n(it.chunks, "Abschnitt", "Abschnitte"));
     if (it.seconds !== undefined) p.push(`${String(it.seconds).replace(".", ",")} s`);
-    let html = p.join(" · ") || "–";
+    let html = p.join(", ") || "–";
     for (const w of it.warnings || []) html += `<span class="warn-text">${esc(w)}</span>`;
     return html;
   }
@@ -440,6 +450,10 @@ function renderJob(job) {
     r.innerHTML = `${icon("refresh")}Fehlgeschlagene wiederholen`;
     r.onclick = () => retry(job.id, null, null);
     acts.append(r);
+  }
+  if (counts.error || job.items.some(i => (i.warnings || []).length)) {
+    acts.insertAdjacentHTML("beforeend", `<a class="btn" href="api/jobs/${job.id}/report" download
+      title="Bericht mit Fehlermeldungen und Umgebung zum Weitergeben, ohne Dokumentinhalte">${icon("bug")}Fehlerbericht</a>`);
   }
 
   // Filter

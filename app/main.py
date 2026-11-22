@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import io
+import json
 import os
+import time
 import re
 import shutil
 import tempfile
@@ -12,10 +14,10 @@ from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, PlainTextResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import folders, vision
+from . import __version__, diagnostics, folders, vision
 from .converter import Options, chunks_path_for, images_dir_for, safe_stem
 from .formats import FILE_TYPES, TYPE_LABELS, file_type
 from .jobs import Job, JobManager
@@ -27,8 +29,19 @@ JOB_TTL = int(os.getenv("JOB_TTL_MINUTES", str(7 * 24 * 60))) * 60
 MAX_MB = int(os.getenv("MAX_UPLOAD_MB", "200"))
 _ID_RE = re.compile(r"^[a-f0-9]{32}$")
 
-app = FastAPI(title="PDF → Markdown", version="2.0.0")
+diagnostics.setup_logging(DATA_DIR)
+app = FastAPI(title="PDF → Markdown", version=__version__)
 manager = JobManager(DATA_DIR / "jobs", JOB_TTL)
+
+
+@app.middleware("http")
+async def log_errors(request: Request, call_next):
+    """Unerwartete Serverfehler ins Protokoll schreiben, damit sie im Fehlerbericht landen."""
+    try:
+        return await call_next(request)
+    except Exception:
+        diagnostics.log.exception("Serverfehler bei %s %s", request.method, request.url.path)
+        return PlainTextResponse("Interner Fehler. Details stehen im Fehlerbericht (Verlauf).", status_code=500)
 
 
 # ------------------------------------------------------------------ Hilfen
@@ -76,7 +89,7 @@ def _item(job: Job, idx: int) -> dict:
 
 
 def _public_item(job: Job, item: dict) -> dict:
-    out = {k: v for k, v in item.items() if k not in ("src", "password")}
+    out = {k: v for k, v in item.items() if k not in ("src", "password", "traceback")}
     md = Path(item["md"])
     out["md_name"] = md.name
     out["images_ref"] = images_dir_for(md).name.replace(" ", "%20").replace("(", "%28").replace(")", "%29")
@@ -292,6 +305,36 @@ def download(job_id: str, idx: int | None = None):
         media_type="application/zip",
         headers={"Content-Disposition": f"attachment; filename=\"download.zip\"; filename*=UTF-8''{quote(name)}"},
     )
+
+
+def _report_response(jobs: list[dict], name: str) -> Response:
+    text = diagnostics.build_report(jobs)
+    stamp = time.strftime("%Y%m%d-%H%M")
+    return Response(
+        text,
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="pdf2md-fehlerbericht-{name}-{stamp}.md"'},
+    )
+
+
+@app.get("/api/jobs/{job_id}/report")
+def job_report(job_id: str):
+    job = _job(job_id)
+    with job.lock:
+        data = json.loads(json.dumps(job.data))
+    return _report_response([data], job.id[:8])
+
+
+@app.get("/api/report")
+def full_report():
+    jobs = []
+    with manager.lock:
+        all_jobs = list(manager.jobs.values())
+    for job in all_jobs:
+        with job.lock:
+            jobs.append(json.loads(json.dumps(job.data)))
+    jobs.sort(key=lambda j: j.get("created", ""), reverse=True)
+    return _report_response(jobs[:50], "alle")
 
 
 @app.get("/healthz")
