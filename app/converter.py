@@ -20,7 +20,7 @@ from pathlib import Path
 
 from . import vision
 from .chunking import PAGE_MARKER_RE, make_chunks
-from .formats import CancelledError, PasswordRequired, extract, file_type  # noqa: F401
+from .formats import SAFE_IMAGE_SUFFIXES, CancelledError, PasswordRequired, extract, file_type  # noqa: F401
 
 GENERATOR = "pdf2md"
 _IMG_RE = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)\)")
@@ -157,6 +157,8 @@ def convert_file(src: Path, md_path: Path, opts: Options, progress=None, cancell
             src_img = ex.images.get(target)
             if src_img is None:
                 return m.group(0)
+            if src_img.suffix.lower() not in SAFE_IMAGE_SUFFIXES:
+                return ""  # nur Rasterbilder übernehmen (siehe formats.IMAGE_MIME_EXT)
             desc = descriptions.get(target)
             alt_text = (alt or (desc.splitlines()[0][:120] if desc else "")).replace("]", ")")
             if opts.image_mode == "files":

@@ -530,7 +530,9 @@ function renderMarkdown(md, base, imagesRef) {
     md = md.slice(m[0].length);
   }
   md = md.replace(/^<!-- (Seite|Folie) (\d+) -->$/gm, (_, k, n) => `<div class="page-marker">${k} ${n}</div>`);
-  const src = md.split(`](${imagesRef}/`).join(`](${base}/images/`);
+  // Nur Bildverweise ![…](ordner_images/…) auf den Bild-Endpunkt umbiegen, keine normalen Links
+  const ref = imagesRef.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const src = md.replace(new RegExp(`(!\\[[^\\]]*\\]\\()${ref}/`, "g"), `$1${base}/images/`);
   return fm + DOMPurify.sanitize(marked.parse(src));
 }
 

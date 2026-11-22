@@ -11,7 +11,6 @@ from __future__ import annotations
 import base64
 import email
 import email.policy
-import mimetypes
 import re
 import tempfile
 import threading
@@ -42,6 +41,21 @@ TYPE_LABELS = {
     "email": "E-Mail",
 }
 EXT_TO_TYPE = {ext: t for t, exts in FILE_TYPES.items() for ext in exts}
+
+# Nur Rasterbilder übernehmen. Endungen nie aus fremden Dateinamen ableiten: eine „Bild“-Datei
+# namens x.html oder x.svg würde sonst später als aktive Webseite ausgeliefert.
+IMAGE_MIME_EXT = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/jpg": ".jpg",
+    "image/pjpeg": ".jpg",
+    "image/gif": ".gif",
+    "image/webp": ".webp",
+    "image/bmp": ".bmp",
+    "image/x-ms-bmp": ".bmp",
+    "image/tiff": ".tif",
+}
+SAFE_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff"}
 
 Progress = Callable[[int, int], None]
 Cancelled = Callable[[], bool]
@@ -175,9 +189,9 @@ def _extract_data_uris(md: str, raw_dir: Path, prefix: str = "img") -> tuple[str
 
     def repl(m: re.Match) -> str:
         alt, mime, data = m.group(1), m.group(2), m.group(3)
-        ext = mimetypes.guess_extension(mime) or ".png"
-        if ext in (".jpe", ".jfif"):
-            ext = ".jpg"
+        ext = IMAGE_MIME_EXT.get(mime.lower())
+        if ext is None:  # z. B. SVG: nicht als Datei übernehmen
+            return f"[Bild: {alt}]" if alt else ""
         name = f"{prefix}-{len(images) + 1:04d}{ext}"
         try:
             (raw_dir / name).write_bytes(base64.b64decode(re.sub(r"\s+", "", data)))
@@ -263,8 +277,8 @@ def extract_eml(path: Path, raw_dir: Path, opts, progress: Progress, cancelled: 
             raise CancelledError()
         name = part.get_filename() or f"anhang-{idx}"
         payload = part.get_payload(decode=True) or b""
-        if part.get_content_maintype() == "image":
-            ext = Path(name).suffix or mimetypes.guess_extension(part.get_content_type()) or ".png"
+        ext = IMAGE_MIME_EXT.get(part.get_content_type())
+        if ext is not None:
             raw = f"img-mail-{idx:03d}{ext}"
             (raw_dir / raw).write_bytes(payload)
             images[raw] = raw_dir / raw

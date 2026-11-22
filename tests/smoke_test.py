@@ -24,6 +24,86 @@ def check(name: str, ok: bool) -> None:
     print(("OK   " if ok else "FAIL ") + name)
 
 
+# ---------------------------------------------------------------- Sicherheit
+_EVIL_EML = """From: angreifer@example.com
+To: opfer@example.com
+Subject: Rechnung
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="XYZ"
+
+--XYZ
+Content-Type: text/html; charset=utf-8
+
+<p><a href="Rechnung_images/bild-001.html">Rechnung oeffnen</a></p>
+--XYZ
+Content-Type: image/png; name="x.html"
+Content-Disposition: attachment; filename="x.html"
+
+<script>alert(1)</script>
+--XYZ
+Content-Type: image/svg+xml; name="logo.svg"
+Content-Disposition: attachment; filename="logo.svg"
+
+<svg xmlns="http://www.w3.org/2000/svg" onload="alert(2)"/>
+--XYZ--
+"""
+
+
+def _asgi_status(app, method: str, path: str, headers: dict[str, str]) -> int:
+    """Eine Anfrage direkt an die ASGI-App schicken (ohne Netzwerk) und den Statuscode liefern."""
+    import asyncio
+
+    sent: list[dict] = []
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {
+        "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": method,
+        "scheme": "http", "path": path, "raw_path": path.encode(), "query_string": b"", "root_path": "",
+        "headers": [(k.lower().encode(), v.encode()) for k, v in headers.items()],
+        "client": ("127.0.0.1", 50000), "server": ("127.0.0.1", 8000),
+    }
+    asyncio.run(app(scope, receive, send))
+    return next(m["status"] for m in sent if m["type"] == "http.response.start")
+
+
+def security_checks(tmp: Path) -> None:
+    from app import security
+
+    check("Host: localhost und IP erlaubt", all(security.host_allowed(h) for h in
+          ("localhost:8000", "127.0.0.1:8000", "[::1]:8000", "192.168.1.20:8000", "pdf2md.localhost")))
+    check("Host: fremder Name abgelehnt (DNS-Rebinding)", not security.host_allowed("rebind.attacker.tld:8000"))
+    local = {"host": "127.0.0.1:8000"}
+    check("CSRF: POST von fremder Seite abgelehnt",
+          security.check_request("POST", {**local, "origin": "https://evil.example"}) is not None
+          and security.check_request("POST", {**local, "origin": "null"}) is not None
+          and security.check_request("POST", {**local, "referer": "https://evil.example/x"}) is not None)
+    check("CSRF: eigene Seite und curl erlaubt",
+          security.check_request("POST", {**local, "origin": "http://127.0.0.1:8000"}) is None
+          and security.check_request("POST", local) is None
+          and security.check_request("GET", {**local, "origin": "https://evil.example"}) is None)
+
+    import os
+    os.environ.setdefault("DATA_DIR", str(tmp / "data"))
+    from app.main import app
+    check("App: fremder Host und fremde Seite blockiert",
+          _asgi_status(app, "GET", "/api/info", {"host": "rebind.attacker.tld:8000"}) == 403
+          and _asgi_status(app, "POST", "/api/folder", {"host": "127.0.0.1:8000", "origin": "https://evil.example"}) == 403
+          and _asgi_status(app, "GET", "/api/info", {"host": "127.0.0.1:8000"}) == 200)
+
+    evil = tmp / "Rechnung.eml"
+    evil.write_text(_EVIL_EML, encoding="utf-8")
+    res = convert_file(evil, tmp / "Rechnung.md", Options())
+    img_dir = tmp / "Rechnung_images"
+    names = sorted(f.name for f in img_dir.iterdir()) if img_dir.is_dir() else []
+    check("E-Mail: Bild-Anhänge nur als Rasterbild (kein .html/.svg)",
+          names == ["bild-001.png"] and all(n.endswith(".png") for n in res.images))
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
@@ -66,6 +146,8 @@ def main() -> None:
             check("PDF mit Passwort erkannt", True)
         pw = convert_file(SAMPLES / "sample-passwort.pdf", tmp / "pw.md", Options(password="geheim"))
         check("PDF mit Passwort entschlüsselt", "Gescannter Vertrag" in pw.markdown)
+
+        security_checks(tmp)
 
     if not all(results.values()):
         sys.exit(1)

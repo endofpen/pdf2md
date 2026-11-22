@@ -17,7 +17,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, diagnostics, folders, vision
+from . import __version__, diagnostics, folders, security, vision
 from .converter import Options, chunks_path_for, images_dir_for, safe_stem
 from .formats import FILE_TYPES, TYPE_LABELS, file_type
 from .jobs import Job, JobManager
@@ -32,6 +32,17 @@ _ID_RE = re.compile(r"^[a-f0-9]{32}$")
 diagnostics.setup_logging(DATA_DIR)
 app = FastAPI(title="PDF → Markdown", version=__version__)
 manager = JobManager(DATA_DIR / "jobs", JOB_TTL)
+
+
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    """DNS-Rebinding und Anfragen fremder Webseiten abwehren (siehe security.py)."""
+    reason = security.check_request(request.method, request.headers)
+    if reason:
+        diagnostics.log.warning("Abgelehnt: %s %s (Host=%s, Origin=%s)", request.method, request.url.path,
+                                request.headers.get("host"), request.headers.get("origin"))
+        return PlainTextResponse(reason, status_code=403)
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -250,8 +261,10 @@ def job_retry(job_id: str, idx: int | None = Form(None), password: str | None = 
 @app.get("/api/jobs/{job_id}/items/{idx}/markdown")
 def item_markdown(job_id: str, idx: int, download: bool = False):
     job = _job(job_id)
-    md = Path(_item(job, idx)["md"])
-    if not md.is_file():
+    item = _item(job, idx)
+    md = Path(item["md"])
+    # Nur selbst erzeugte Ergebnisse ausliefern, keine übersprungenen (ggf. fremden) .md-Dateien
+    if item.get("status") != "done" or not md.is_file():
         raise HTTPException(404, "Markdown nicht gefunden")
     return FileResponse(md, media_type="text/markdown; charset=utf-8", filename=md.name if download else None)
 
@@ -259,10 +272,17 @@ def item_markdown(job_id: str, idx: int, download: bool = False):
 @app.get("/api/jobs/{job_id}/items/{idx}/chunks")
 def item_chunks(job_id: str, idx: int):
     job = _job(job_id)
-    path = chunks_path_for(Path(_item(job, idx)["md"]))
-    if not path.is_file():
+    item = _item(job, idx)
+    path = chunks_path_for(Path(item["md"]))
+    if item.get("status") != "done" or not path.is_file():
         raise HTTPException(404, "Keine Abschnitte vorhanden")
     return FileResponse(path, media_type="application/x-ndjson; charset=utf-8", filename=path.name)
+
+
+_IMAGE_MEDIA_TYPES = {
+    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+    ".webp": "image/webp", ".bmp": "image/bmp", ".tif": "image/tiff", ".tiff": "image/tiff",
+}
 
 
 @app.get("/api/jobs/{job_id}/items/{idx}/images/{name}")
@@ -270,9 +290,14 @@ def item_image(job_id: str, idx: int, name: str):
     job = _job(job_id)
     img_dir = images_dir_for(Path(_item(job, idx)["md"])).resolve()
     path = (img_dir / name).resolve()
-    if path.parent != img_dir or not path.is_file():
+    media_type = _IMAGE_MEDIA_TYPES.get(path.suffix.lower())
+    if path.parent != img_dir or media_type is None or not path.is_file():
         raise HTTPException(404, "Bild nicht gefunden")
-    return FileResponse(path)
+    # Nur als Bild ausliefern, nie als Webseite – auch wenn der Inhalt etwas anderes ist
+    return FileResponse(path, media_type=media_type, headers={
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+    })
 
 
 def _zip_item(zf: zipfile.ZipFile, md: Path, prefix: str) -> None:

@@ -132,6 +132,7 @@ VISION_API=openai VISION_URL=http://localhost:1234/v1 VISION_MODEL=qwen2.5-vl-7b
 | `HOST` | `127.0.0.1` | `0.0.0.0` für Zugriff aus dem Netzwerk |
 | `FOLDER_ROOTS` | – | Erlaubte Ordner für den Ordner-Modus (mehrere mit `:` bzw. `;` unter Windows). Pflicht, wenn `HOST` nicht lokal ist |
 | `FOLDER_MODE` | an | `off` schaltet den Ordner-Modus ab |
+| `ALLOWED_HOSTS` | – | Zusätzliche Namen, unter denen die App aufgerufen wird, kommagetrennt (z. B. `nas.local`). localhost und IP-Adressen gehen immer. `*` erlaubt alle Namen |
 | `OUTPUT_DIR` | – | Upload-Ergebnisse zusätzlich in diesen Ordner schreiben |
 | `MAX_UPLOAD_MB` | `200` | Maximale Dateigröße beim Upload |
 | `JOB_TTL_MINUTES` | `10080` (7 Tage) | Verlauf/Upload-Ergebnisse werden danach gelöscht |
@@ -143,7 +144,11 @@ VISION_API=openai VISION_URL=http://localhost:1234/v1 VISION_MODEL=qwen2.5-vl-7b
 | `VISION_PROMPT` | (deutscher Standardprompt) | Eigener Prompt für Bildbeschreibungen |
 
 **Sicherheit:** Der Ordner-Modus kann Dateien auf dem Rechner lesen und schreiben. Er ist deshalb
-nur aktiv, wenn die App lokal läuft (`127.0.0.1`) oder `FOLDER_ROOTS` gesetzt ist.
+nur aktiv, wenn die App lokal läuft (`127.0.0.1`) oder `FOLDER_ROOTS` gesetzt ist. Damit fremde
+Webseiten im Browser nicht auf die App zugreifen können, nimmt sie nur Anfragen an localhost, an
+IP-Adressen oder an Namen aus `ALLOWED_HOSTS` an (Schutz vor DNS-Rebinding) und lehnt ändernde
+Anfragen ab, die von einer anderen Webseite kommen. Wer die App über einen Namen aufruft
+(z. B. `http://nas.local:8000`), trägt diesen in `ALLOWED_HOSTS` ein.
 
 ## Tipps für LLM-Nutzung
 
