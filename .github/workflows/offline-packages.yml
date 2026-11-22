@@ -86,10 +86,13 @@ jobs:
           $env:PORT = "8000"
           Start-Process -FilePath cmd.exe -ArgumentList "/c", "pdf2md\start.bat < NUL > server.log 2>&1" -WindowStyle Hidden
           for ($i = 0; $i -lt 60; $i++) { try { Invoke-WebRequest http://127.0.0.1:8000/healthz -UseBasicParsing | Out-Null; break } catch { Start-Sleep 2 } }
-          curl.exe -sf -F "files=@pdf2md/tests/sample.pdf" http://127.0.0.1:8000/api/convert -o result.json
+          $job = (curl.exe -sf -F "files=@pdf2md/tests/sample.pdf" -F "files=@pdf2md/tests/sample.docx" http://127.0.0.1:8000/api/upload | ConvertFrom-Json).job_id
+          for ($i = 0; $i -lt 90; $i++) { $r = Invoke-RestMethod "http://127.0.0.1:8000/api/jobs/$job"; if ($r.state -eq "done") { break }; Start-Sleep 2 }
           Get-Content server.log
-          $r = Get-Content result.json -Raw -Encoding utf8 | ConvertFrom-Json
-          if ($r.documents[0].error -or -not $r.documents[0].markdown.Contains("Gescannter Vertrag")) { Write-Error "Konvertierung fehlgeschlagen"; exit 1 }
+          $r.items | Format-Table filename, status, error
+          if ($r.state -ne "done" -or ($r.items | Where-Object { $_.status -ne "done" })) { Write-Error "Konvertierung fehlgeschlagen"; exit 1 }
+          $md = curl.exe -sf "http://127.0.0.1:8000/api/jobs/$job/items/0/markdown"
+          if (-not ($md -join "`n").Contains("Gescannter Vertrag")) { Write-Error "OCR-Text fehlt"; exit 1 }
           Write-Host "Webserver OK"
       - name: Webserver über Startskript testen (Linux/macOS)
         if: runner.os != 'Windows'
@@ -101,9 +104,16 @@ jobs:
         run: |
           PORT=8000 ./pdf2md/start.sh > server.log 2>&1 &
           for i in $(seq 60); do curl -sf http://127.0.0.1:8000/healthz && break; sleep 2; done
-          curl -sf -F files=@pdf2md/tests/sample.pdf http://127.0.0.1:8000/api/convert -o result.json
+          PY=pdf2md/python/bin/python3
+          JOB=$(curl -sf -F files=@pdf2md/tests/sample.pdf -F files=@pdf2md/tests/sample.docx http://127.0.0.1:8000/api/upload | $PY -c "import json,sys;print(json.load(sys.stdin)['job_id'])")
+          for i in $(seq 90); do
+            STATE=$(curl -sf http://127.0.0.1:8000/api/jobs/$JOB | $PY -c "import json,sys;print(json.load(sys.stdin)['state'])")
+            [ "$STATE" = done ] && break; sleep 2
+          done
           cat server.log
-          grep -q "Gescannter Vertrag" result.json && echo "Webserver OK"
+          curl -sf http://127.0.0.1:8000/api/jobs/$JOB | $PY -c "import json,sys;d=json.load(sys.stdin);[print(i['filename'],i['status'],i.get('error') or '') for i in d['items']];sys.exit(0 if all(i['status']=='done' for i in d['items']) else 1)"
+          curl -sf http://127.0.0.1:8000/api/jobs/$JOB/items/0/markdown -o result.md
+          grep -q "Gescannter Vertrag" result.md && echo "Webserver OK"
 
   docker:
     strategy:
