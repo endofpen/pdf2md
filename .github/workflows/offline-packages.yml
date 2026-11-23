@@ -2,9 +2,13 @@ name: Offline-Pakete
 
 # Baut Offline-Pakete (portables Python + alle Abhängigkeiten) für Windows, Linux und macOS,
 # testet sie auf echten Runnern ohne Paket-Index/Internet und hängt sie bei Tags (v*) an ein Release.
+#
+# Läuft nur bei Tags und auf Knopfdruck (Actions → Offline-Pakete → Run workflow), nicht bei jedem
+# Push: ein Lauf erzeugt mehrere GB an Paketen. Die Artefakte braucht nur dieser Lauf selbst
+# (Bauen → Testen → Release), deshalb werden sie nach einem Tag gelöscht. Dauerhaft liegen die
+# Pakete am Release.
 on:
   push:
-    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
 
@@ -22,13 +26,13 @@ jobs:
       - name: Offline-Pakete bauen
         run: python scripts/build_offline.py
       - uses: actions/upload-artifact@v4
-        with: { name: windows-x64, path: dist/pdf2md-offline-windows-x64.zip, compression-level: 0 }
+        with: { name: windows-x64, path: dist/pdf2md-offline-windows-x64.zip, compression-level: 0, retention-days: 1 }
       - uses: actions/upload-artifact@v4
-        with: { name: linux-x64, path: dist/pdf2md-offline-linux-x64.tar.gz, compression-level: 0 }
+        with: { name: linux-x64, path: dist/pdf2md-offline-linux-x64.tar.gz, compression-level: 0, retention-days: 1 }
       - uses: actions/upload-artifact@v4
-        with: { name: linux-arm64, path: dist/pdf2md-offline-linux-arm64.tar.gz, compression-level: 0 }
+        with: { name: linux-arm64, path: dist/pdf2md-offline-linux-arm64.tar.gz, compression-level: 0, retention-days: 1 }
       - uses: actions/upload-artifact@v4
-        with: { name: macos-arm64, path: dist/pdf2md-offline-macos-arm64.tar.gz, compression-level: 0 }
+        with: { name: macos-arm64, path: dist/pdf2md-offline-macos-arm64.tar.gz, compression-level: 0, retention-days: 1 }
 
   test:
     needs: build
@@ -136,7 +140,7 @@ jobs:
           docker load -i dist/pdf2md-docker-image-${{ matrix.arch }}.tar.gz
           docker run --rm --network none -v "$PWD/tests:/srv/tests:ro" pdf2md:latest python tests/smoke_test.py
       - uses: actions/upload-artifact@v4
-        with: { name: "docker-${{ matrix.arch }}", path: "dist/pdf2md-docker-image-${{ matrix.arch }}.tar.gz", compression-level: 0 }
+        with: { name: "docker-${{ matrix.arch }}", path: "dist/pdf2md-docker-image-${{ matrix.arch }}.tar.gz", compression-level: 0, retention-days: 1 }
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
