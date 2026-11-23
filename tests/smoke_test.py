@@ -12,8 +12,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from app.converter import Options, PasswordRequired, convert_file, is_generated  # noqa: E402
-from app.folders import find_files, plan_targets  # noqa: E402
+from app.converter import Options, PasswordRequired, convert_file  # noqa: E402
+from app.outputs import Outputs  # noqa: E402
+from app.plan import find_files, plan  # noqa: E402
 
 SAMPLES = ROOT / "tests"
 results: dict[str, bool] = {}
@@ -114,7 +115,7 @@ def main() -> None:
 
         # Ordner-Modus: Ziele neben den Originalen, Namenskollision sample.pdf/sample.docx
         files = find_files(tmp, ["pdf", "word", "powerpoint", "excel", "email"])
-        targets = plan_targets(files)
+        targets = {e.src: e.md for e in plan(files)}
         check("Ordner rekursiv durchsucht", any(f.parent.name == "unter" for f in files))
         check("Namenskollision aufgelöst", targets[tmp / "sample.pdf"].name == "sample.pdf.md")
 
@@ -126,12 +127,15 @@ def main() -> None:
         check("PDF: Bild extrahiert", pdf.images and (tmp / "sample.pdf_images" / pdf.images[0]).is_file())
         check("PDF: OCR (gescannte Seite)", "Gescannter Vertrag" in md)
         check("PDF: Seitenmarkierungen", "<!-- Seite 3 -->" in md)
-        check("PDF: Metadaten-Kopf", md.startswith("---\n") and is_generated(pdf.md_path))
+        check("PDF: Metadaten-Kopf", md.startswith("---\n") and Outputs(pdf.md_path).is_generated())
         chunks = [json.loads(l) for l in (tmp / "sample.pdf.chunks.jsonl").read_text(encoding="utf-8").splitlines()]
         check("PDF: RAG-Abschnitte mit Seiten", chunks and chunks[-1]["page_start"] == 3)
 
         docx = convert_file(tmp / "sample.docx", targets[tmp / "sample.docx"], Options())
         check("Word: Text + Bild", "Kapitel Eins" in docx.markdown and len(docx.images) == 1)
+        desc = convert_file(tmp / "sample.docx", tmp / "beschrieben.md", Options(describe_images=True),
+                            describe=lambda path: "Ein rotes Quadrat")
+        check("Bildbeschreibung eingefügt", "> **Bildbeschreibung:**\n> Ein rotes Quadrat" in desc.markdown)
         pptx = convert_file(tmp / "unter" / "folien.pptx", targets[tmp / "unter" / "folien.pptx"], Options())
         check("PowerPoint: Folien", "<!-- Folie 2 -->" in pptx.markdown and pptx.md_path.parent.name == "unter")
         xlsx = convert_file(tmp / "sample.xlsx", targets[tmp / "sample.xlsx"], Options())

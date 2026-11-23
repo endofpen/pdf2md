@@ -22,7 +22,8 @@ const STATUS = {
   skipped: { label: "Übersprungen", icon: "skip" },
   cancelled: { label: "Abgebrochen", icon: "stop" },
 };
-const OPTION_IDS = ["image_mode", "table_format", "front_matter", "page_markers", "chunks", "chunk_size", "ocr", "strip_header_footer", "describe_images"];
+// Optionsfelder tragen data-option; ihre id ist der Name des Formularfelds (siehe app/options.py)
+const optionFields = () => $$("[data-option]");
 const EXT_TYPE = {};
 
 // ------------------------------------------------------------------ Helfer
@@ -37,7 +38,9 @@ const fmtDate = s => {
   return d.toDateString() === today.toDateString() ? `Heute, ${time}` : `${d.toLocaleDateString("de-DE")}, ${time}`;
 };
 const typeOf = name => EXT_TYPE["." + String(name).split(".").pop().toLowerCase()] || "pdf";
-const typeIcon = name => { const t = typeOf(name); return `<span class="ftype ${t}">${icon(t)}</span>`; };
+const typeBadge = t => `<span class="ftype ${t || ""}">${icon(t || "file")}</span>`;
+const typeIcon = name => typeBadge(typeOf(name));
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const pill = status => { const s = STATUS[status] || { label: status, icon: "skip" }; return `<span class="pill ${status}">${icon(s.icon)}${s.label}</span>`; };
 
 function setStatus(text, isError = false) {
@@ -98,12 +101,11 @@ async function init() {
   }
 
   const saved = store.get("options", {});
-  for (const id of OPTION_IDS) {
-    const el = $("#" + id);
-    if (saved[id] === undefined) continue;
-    if (el.type === "checkbox") el.checked = saved[id]; else el.value = saved[id];
+  for (const el of optionFields()) {
+    if (saved[el.id] === undefined) continue;
+    if (el.type === "checkbox") el.checked = saved[el.id]; else el.value = saved[el.id];
   }
-  for (const id of OPTION_IDS) $("#" + id).addEventListener("change", saveOptions);
+  for (const el of optionFields()) el.addEventListener("change", saveOptions);
   $("#chunks").addEventListener("change", syncChunkField);
   syncChunkField();
 
@@ -115,15 +117,12 @@ async function init() {
 
 function saveOptions() {
   const o = {};
-  for (const id of OPTION_IDS) { const el = $("#" + id); o[id] = el.type === "checkbox" ? el.checked : el.value; }
+  for (const el of optionFields()) o[el.id] = el.type === "checkbox" ? el.checked : el.value;
   store.set("options", o);
 }
 function syncChunkField() { $("#chunk-size-field").hidden = !$("#chunks").checked; }
 function optionsForm(fd) {
-  for (const id of OPTION_IDS) {
-    const el = $("#" + id);
-    fd.append(id, el.type === "checkbox" ? String(el.checked) : el.value);
-  }
+  for (const el of optionFields()) fd.append(el.id, el.type === "checkbox" ? String(el.checked) : el.value);
   if ($("#password").value) fd.append("password", $("#password").value);
 }
 
@@ -153,11 +152,11 @@ function updateButton() {
   const busy = !$("#progress").hidden;
   if (mode === "upload") {
     btn.disabled = busy || files.length === 0;
-    btn.firstChild.textContent = files.length > 1 ? `${files.length} Dateien umwandeln` : "Umwandeln";
+    btn.lastChild.textContent = files.length > 1 ? `${files.length} Dateien umwandeln` : "Umwandeln";
   } else {
     const todo = lastScan ? scanTodo(lastScan) : 0;
     btn.disabled = busy || todo === 0;
-    btn.firstChild.textContent = todo > 0 ? `${todo} Datei${todo === 1 ? "" : "en"} umwandeln` : "Umwandeln";
+    btn.lastChild.textContent = todo > 0 ? `${todo} Datei${todo === 1 ? "" : "en"} umwandeln` : "Umwandeln";
   }
 }
 
@@ -200,7 +199,7 @@ function selectedTypes() { return $$("#types input:checked").map(i => i.value); 
 $("#folder-path").addEventListener("input", () => scheduleScan());
 $("#recursive").onchange = () => scheduleScan(0);
 $("#only_new").onchange = () => { renderScan(); updateButton(); };
-function scanTodo(s) { return $("#only_new").checked ? s.new + s.outdated : s.total - s.foreign; }
+function scanTodo(s) { return s.todo[$("#only_new").checked ? "only_new" : "all"]; }
 
 function scheduleScan(delay = 450) {
   clearTimeout(scanTimer);
@@ -287,7 +286,7 @@ async function browse(path) {
     const li = document.createElement("li");
     li.className = "file" + (f.type && chosen.has(f.type) ? "" : " off");
     const state = FILE_STATE[f.state];
-    li.innerHTML = `<span class="ftype ${f.type || ""}">${icon(f.type || "file")}</span>
+    li.innerHTML = `${typeBadge(f.type)}
       <span class="name" title="${esc(f.name)}">${esc(f.name)}</span>
       ${state ? `<span class="state ${f.state}" title="${state.title}">${state.label}</span>` : ""}
       <span class="size num">${fmtSize(f.size)}</span>`;
@@ -367,31 +366,21 @@ function trackJob(id) {
 }
 
 function renderProgress(job) {
-  const items = job.items;
-  const toDo = items.filter(i => i.status !== "skipped").length;
-  const doneNow = items.filter(i => ["done", "error", "cancelled"].includes(i.status)).length;
-  const cur = items.find(i => i.status === "running");
-  let frac = toDo ? doneNow / toDo : 1;
-  if (cur && cur.progress[1]) frac += (cur.progress[0] / cur.progress[1]) / Math.max(toDo, 1);
-  const pct = Math.min(100, Math.round(frac * 100));
+  const { pct, finished, todo, current } = job.progress;
   $("#bar-total").style.width = `${pct}%`;
   $("#progress-pct").textContent = `${pct} %`;
   $("#progress-title").textContent = job.state === "queued" ? "In Warteschlange" : "Umwandlung läuft";
-  $("#progress-text").textContent = `${doneNow} von ${toDo} Datei${toDo === 1 ? "" : "en"}`;
-  if (cur) {
-    const [d, t] = cur.progress;
-    $("#current").textContent = cur.filename + (t > 1 ? `, Seite ${Math.min(d + 1, t)} von ${t}` : "");
-  } else $("#current").textContent = "";
+  $("#progress-text").textContent = `${finished} von ${plural(todo, "Datei", "Dateien")}`;
+  $("#current").textContent = current ? current.name + (current.pages > 1 ? `, Seite ${current.page} von ${current.pages}` : "") : "";
 }
 
 // ------------------------------------------------------------------ Ergebnisse
 function itemDetails(it) {
   if (it.status === "done") {
     const p = [];
-    const n = (v, one, many) => `${v} ${v === 1 ? one : many}`;
-    if (it.pages) p.push(it.filename.toLowerCase().endsWith(".pptx") ? n(it.pages, "Folie", "Folien") : n(it.pages, "Seite", "Seiten"));
-    if (it.images) p.push(n(it.images, "Bild", "Bilder"));
-    if (it.chunks) p.push(n(it.chunks, "Abschnitt", "Abschnitte"));
+    if (it.pages) p.push(it.type === "powerpoint" ? plural(it.pages, "Folie", "Folien") : plural(it.pages, "Seite", "Seiten"));
+    if (it.images) p.push(plural(it.images, "Bild", "Bilder"));
+    if (it.chunks) p.push(plural(it.chunks, "Abschnitt", "Abschnitte"));
     if (it.seconds !== undefined) p.push(`${String(it.seconds).replace(".", ",")} s`);
     let html = p.join(", ") || "–";
     for (const w of it.warnings || []) html += `<span class="warn-text">${esc(w)}</span>`;
@@ -415,8 +404,7 @@ async function retry(jobId, idx, password) {
 function renderJob(job) {
   const panel = document.createElement("section");
   panel.className = "panel results-panel";
-  const counts = { done: 0, error: 0, skipped: 0, cancelled: 0 };
-  job.items.forEach(i => counts[i.status] = (counts[i.status] || 0) + 1);
+  const counts = { done: 0, error: 0, skipped: 0, cancelled: 0, ...job.counts };
   const isFolder = job.kind === "folder";
   const pages = job.items.reduce((a, i) => a + (i.pages || 0), 0);
 
@@ -444,14 +432,14 @@ function renderJob(job) {
   if (!isFolder && counts.done > 0) {
     acts.insertAdjacentHTML("beforeend", `<a class="btn" href="api/jobs/${job.id}/download">${icon("download")}Alle als ZIP</a>`);
   }
-  if (counts.error || counts.cancelled) {
+  if (job.retryable) {
     const r = document.createElement("button");
     r.className = "btn";
     r.innerHTML = `${icon("refresh")}Fehlgeschlagene wiederholen`;
     r.onclick = () => retry(job.id, null, null);
     acts.append(r);
   }
-  if (counts.error || job.items.some(i => (i.warnings || []).length)) {
+  if (job.has_problems) {
     acts.insertAdjacentHTML("beforeend", `<a class="btn" href="api/jobs/${job.id}/report" download
       title="Bericht mit Fehlermeldungen und Umgebung zum Weitergeben, ohne Dokumentinhalte">${icon("bug")}Fehlerbericht</a>`);
   }
@@ -479,15 +467,12 @@ function renderJob(job) {
   for (const it of job.items) {
     const tr = document.createElement("tr");
     tr.dataset.status = it.status;
-    const parts = it.filename.split("/");
-    const name = parts.pop();
-    const dir = parts.join("/");
     const base = `api/jobs/${job.id}/items/${it.idx}`;
     const actions = it.status === "done" ? `
       <button class="icon-btn view" title="Ansehen" aria-label="Ansehen">${icon("eye")}</button>
       <a class="icon-btn" href="${base}/markdown?download=true" title="${esc(it.md_name)} herunterladen" aria-label="Markdown herunterladen">${icon("download")}</a>` : "";
     tr.innerHTML = `
-      <td><div class="file-cell">${typeIcon(name)}<div class="fn"><strong>${esc(name)}</strong><span>${it.status === "done" || isFolder ? "→ " + esc((dir ? dir + "/" : "") + it.md_name) : ""}</span></div></div></td>
+      <td><div class="file-cell">${typeBadge(it.type)}<div class="fn"><strong title="${esc(it.filename)}">${esc(it.name)}</strong><span>${it.status === "done" || isFolder ? "→ " + esc(it.target) : ""}</span></div></div></td>
       <td>${pill(it.status)}</td>
       <td class="details">${itemDetails(it)}</td>
       <td><div class="row-actions">${actions}</div></td>`;
@@ -515,7 +500,8 @@ $$("#viewer .seg").forEach(b => b.onclick = () => {
   $("#viewer-raw").hidden = b.dataset.view !== "raw";
 });
 
-function renderMarkdown(md, base, imagesRef) {
+// Der Server liefert die Vorschau schon mit Bildverweisen auf den Bild-Endpunkt (…/preview)
+function renderMarkdown(md) {
   let fm = "";
   const m = md.match(/^---\n([\s\S]*?)\n---\n/);
   if (m) {
@@ -530,10 +516,7 @@ function renderMarkdown(md, base, imagesRef) {
     md = md.slice(m[0].length);
   }
   md = md.replace(/^<!-- (Seite|Folie) (\d+) -->$/gm, (_, k, n) => `<div class="page-marker">${k} ${n}</div>`);
-  // Nur Bildverweise ![…](ordner_images/…) auf den Bild-Endpunkt umbiegen, keine normalen Links
-  const ref = imagesRef.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const src = md.replace(new RegExp(`(!\\[[^\\]]*\\]\\()${ref}/`, "g"), `$1${base}/images/`);
-  return fm + DOMPurify.sanitize(marked.parse(src));
+  return fm + DOMPurify.sanitize(marked.parse(md));
 }
 
 async function openViewer(job, it) {
@@ -545,9 +528,9 @@ async function openViewer(job, it) {
   $("#viewer-raw").textContent = "";
   $$("#viewer .seg")[0].click();
   viewer.showModal();
-  const md = await fetch(`${base}/markdown`).then(r => r.text());
+  const [md, preview] = await Promise.all([api(`${base}/markdown`), api(`${base}/preview`)]);
   $("#viewer-raw").textContent = md;
-  $("#viewer-preview").innerHTML = renderMarkdown(md, base, it.images_ref);
+  $("#viewer-preview").innerHTML = renderMarkdown(preview);
   $("#viewer-copy").onclick = async () => {
     try { await navigator.clipboard.writeText(md); toast("Markdown kopiert"); }
     catch { toast("Kopieren nicht möglich"); }

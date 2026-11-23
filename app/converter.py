@@ -1,9 +1,6 @@
 """Umwandlung beliebiger unterstützter Dateien nach Markdown.
 
-Ausgabe für ``bericht.pdf`` → ``bericht.md``:
-    bericht.md               Markdown (optional mit Metadaten-Kopf)
-    bericht_images/          extrahierte Bilder (bei image_mode == "files")
-    bericht.chunks.jsonl     Abschnitte für RAG (optional)
+Welche Dateien dabei entstehen und wie sie heißen, steht in outputs.py.
 """
 
 from __future__ import annotations
@@ -11,43 +8,20 @@ from __future__ import annotations
 import base64
 import json
 import re
-import shutil
 import tempfile
-import unicodedata
-from dataclasses import asdict, dataclass, field
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
 from . import vision
 from .chunking import PAGE_MARKER_RE, make_chunks
-from .formats import SAFE_IMAGE_SUFFIXES, CancelledError, PasswordRequired, extract, file_type  # noqa: F401
+from .formats import IMAGE_MEDIA_TYPES, CancelledError, PasswordRequired, extract, file_type  # noqa: F401
+from .options import Options
+from .outputs import GENERATOR, Outputs
 
-GENERATOR = "pdf2md"
 _IMG_RE = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)\)")
-_OUR_IMAGE_RE = re.compile(r"^bild-\d{3,}\.\w+$")
 _PIC_TEXT_RE = re.compile(r"<!-- Start of picture text -->\s*(.*?)\s*<!-- End of picture text -->", re.S)
-_TRANSLIT = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "Ä": "Ae", "Ö": "Oe", "Ü": "Ue", "ß": "ss"})
-
-
-@dataclass
-class Options:
-    image_mode: str = "files"  # files | embed | none
-    table_format: str = "markdown"  # markdown | html
-    ocr: bool = True
-    ocr_language: str = "deu+eng"
-    strip_header_footer: bool = False
-    page_markers: bool = True
-    front_matter: bool = True
-    chunks: bool = False
-    chunk_size: int = 2000
-    describe_images: bool = False
-    password: str | None = None
-    dpi: int = 150
-
-    def public(self) -> dict:
-        d = asdict(self)
-        d.pop("password", None)
-        return d
 
 
 @dataclass
@@ -58,32 +32,6 @@ class Result:
     pages: int | None = None
     chunks: int = 0
     warnings: list[str] = field(default_factory=list)
-
-
-def safe_stem(name: str) -> str:
-    """ASCII-sicherer Dateiname ohne Endung."""
-    stem = unicodedata.normalize("NFKD", Path(name).stem.translate(_TRANSLIT))
-    stem = stem.encode("ascii", "ignore").decode()
-    stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", stem).strip("._")
-    return stem[:80] or "dokument"
-
-
-def images_dir_for(md_path: Path) -> Path:
-    return md_path.parent / f"{md_path.stem}_images"
-
-
-def chunks_path_for(md_path: Path) -> Path:
-    return md_path.parent / f"{md_path.stem}.chunks.jsonl"
-
-
-def is_generated(md_path: Path) -> bool:
-    """True, wenn die .md-Datei von diesem Programm erzeugt wurde (darf überschrieben werden)."""
-    try:
-        with md_path.open("r", encoding="utf-8", errors="ignore") as fh:
-            head = fh.read(800)
-    except OSError:
-        return False
-    return re.search(rf"converter:\s*\"?{GENERATOR}\b", head) is not None
 
 
 def _yaml(value) -> str:
@@ -113,14 +61,15 @@ def _clean(md: str) -> str:
     return md.strip() + "\n"
 
 
-def convert_file(src: Path, md_path: Path, opts: Options, progress=None, cancelled=None, display_name: str | None = None) -> Result:
-    """Wandelt ``src`` um und schreibt das Ergebnis nach ``md_path`` (+ Bilder/Abschnitte daneben)."""
+def convert_file(src: Path, md_path: Path, opts: Options, progress=None, cancelled=None, display_name: str | None = None,
+                 describe: Callable[[Path], str] = vision.describe_image) -> Result:
+    """Wandelt ``src`` um und schreibt das Ergebnis nach ``md_path`` (+ Bilder/Abschnitte daneben).
+
+    ``describe`` beschreibt ein Bild (Standard: lokales Vision-Modell, nur bei ``opts.describe_images``)."""
     progress = progress or (lambda done, total: None)
     cancelled = cancelled or (lambda: False)
     display_name = display_name or src.name
-    img_dir = images_dir_for(md_path)
-    # nur Leerzeichen/Klammern kodieren – Umlaute bleiben für Mensch und LLM lesbar
-    img_ref = img_dir.name.replace(" ", "%20").replace("(", "%28").replace(")", "%29")
+    out = Outputs(md_path)
 
     with tempfile.TemporaryDirectory(prefix="pdf2md-") as tmp:
         ex = extract(src, Path(tmp) / "raw", opts, progress, cancelled)
@@ -134,20 +83,12 @@ def convert_file(src: Path, md_path: Path, opts: Options, progress=None, cancell
                 if cancelled():
                     raise CancelledError()
                 try:
-                    descriptions[name] = vision.describe_image(ex.images[name])
+                    descriptions[name] = describe(ex.images[name])
                 except Exception as exc:
                     warnings.append(f"Bildbeschreibung fehlgeschlagen: {exc}")
                     break  # Server nicht erreichbar -> nicht für jedes Bild erneut versuchen
 
-        # ---- alte, von uns erzeugte Bilder entfernen (nur eigene Dateinamen!)
-        if img_dir.is_dir():
-            for old in img_dir.iterdir():
-                if old.is_file() and _OUR_IMAGE_RE.match(old.name):
-                    old.unlink()
-            try:
-                img_dir.rmdir()
-            except OSError:
-                pass
+        out.clear_images()  # Bilder einer früheren Umwandlung (nur eigene Dateinamen)
 
         final_names: dict[str, str] = {}
         images: list[str] = []
@@ -157,21 +98,17 @@ def convert_file(src: Path, md_path: Path, opts: Options, progress=None, cancell
             src_img = ex.images.get(target)
             if src_img is None:
                 return m.group(0)
-            if src_img.suffix.lower() not in SAFE_IMAGE_SUFFIXES:
+            if src_img.suffix.lower() not in IMAGE_MEDIA_TYPES:
                 return ""  # nur Rasterbilder übernehmen (siehe formats.IMAGE_MIME_EXT)
             desc = descriptions.get(target)
             alt_text = (alt or (desc.splitlines()[0][:120] if desc else "")).replace("]", ")")
             if opts.image_mode == "files":
                 if target not in final_names:
-                    name = f"bild-{len(final_names) + 1:03d}{src_img.suffix.lower()}"
-                    img_dir.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(src_img, img_dir / name)
-                    final_names[target] = name
-                    images.append(name)
-                img_md = f"![{alt_text}]({img_ref}/{final_names[target]})"
+                    final_names[target] = out.add_image(src_img, len(final_names) + 1)
+                    images.append(final_names[target])
+                img_md = f"![{alt_text}]({out.image_link(final_names[target])})"
             elif opts.image_mode == "embed":
-                ext = src_img.suffix.lower().lstrip(".")
-                mime = "image/" + ("jpeg" if ext in ("jpg", "jpeg") else ext)
+                mime = IMAGE_MEDIA_TYPES[src_img.suffix.lower()]
                 img_md = f"![{alt_text}](data:{mime};base64,{base64.b64encode(src_img.read_bytes()).decode()})"
             else:
                 img_md = ""
@@ -183,16 +120,8 @@ def convert_file(src: Path, md_path: Path, opts: Options, progress=None, cancell
         body = _clean(_IMG_RE.sub(replace, ex.markdown))
 
     # ---- Abschnitte für RAG (benötigen die Seitenmarkierungen)
-    n_chunks = 0
-    cpath = chunks_path_for(md_path)
-    if opts.chunks:
-        chunks = make_chunks(body, display_name, opts.chunk_size)
-        with cpath.open("w", encoding="utf-8") as fh:
-            for c in chunks:
-                fh.write(json.dumps(c, ensure_ascii=False) + "\n")
-        n_chunks = len(chunks)
-    elif cpath.exists():
-        cpath.unlink()
+    chunks = make_chunks(body, display_name, opts.chunk_size) if opts.chunks else None
+    out.write_chunks(chunks)
 
     if not opts.page_markers:
         body = "\n".join(l for l in body.splitlines() if not PAGE_MARKER_RE.match(l))
@@ -217,6 +146,6 @@ def convert_file(src: Path, md_path: Path, opts: Options, progress=None, cancell
     else:
         head = f"<!-- converter: {GENERATOR} · source: {display_name} -->\n\n"
     markdown = head + body
-    md_path.parent.mkdir(parents=True, exist_ok=True)
-    md_path.write_text(markdown, encoding="utf-8")
-    return Result(markdown=markdown, md_path=md_path, images=images, pages=ex.pages, chunks=n_chunks, warnings=warnings)
+    out.write_markdown(markdown)
+    return Result(markdown=markdown, md_path=md_path, images=images, pages=ex.pages, chunks=len(chunks or []),
+                  warnings=warnings)

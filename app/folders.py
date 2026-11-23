@@ -1,17 +1,18 @@
-"""Ordner-Modus: Dateien in einem Ordner (rekursiv) finden und Ziel-Pfade neben den Originalen planen."""
+"""Ordner-Modus: Zugriffsschutz (welche Ordner dürfen gelesen werden), Ordner-Browser und Vorschau.
+
+Was mit den Dateien passiert (Ziel, Zustand, Überspringen), entscheidet der Umwandlungsplan in plan.py.
+"""
 
 from __future__ import annotations
 
 import os
 import string
 import sys
-from collections import Counter, defaultdict
 from pathlib import Path
 
-from .converter import images_dir_for, is_generated
-from .formats import FILE_TYPES, file_type
-
-_SKIP_DIRS = {"node_modules", "__pycache__", "$RECYCLE.BIN", "System Volume Information"}
+from .formats import file_type
+from .outputs import Outputs
+from .plan import SKIP_DIRS, plan, plan_folder, summary
 
 
 def allowed_roots() -> list[Path] | None:
@@ -89,7 +90,7 @@ def list_dirs(path: str) -> dict:
                 continue
             try:
                 if entry.is_dir():
-                    if entry.name not in _SKIP_DIRS:
+                    if entry.name not in SKIP_DIRS:
                         dirs.append({"name": entry.name, "path": entry.path})
                 elif entry.is_file():
                     f = Path(entry.path)
@@ -101,11 +102,10 @@ def list_dirs(path: str) -> dict:
         pass
 
     # Status der umwandelbaren Dateien; deren erzeugte .md-Dateien nicht extra auflisten
-    convertible = [f for f in paths if file_type(f)]
-    targets = plan_targets(convertible)
-    states = {f: status_of(f, targets[f]) for f in convertible}
-    hidden = {targets[f] for f, s in states.items() if s in ("current", "outdated")}
-    hidden_dirs = {images_dir_for(md).name for md in hidden}
+    entries = plan([f for f in paths if file_type(f)])
+    states = {e.src: e.state for e in entries}
+    hidden = {e.md for e in entries if e.state in ("current", "outdated")}
+    hidden_dirs = {Outputs(md).images_dir.name for md in hidden}
     dirs = [d for d in dirs if d["name"] not in hidden_dirs]
     files = [
         {"name": f.name, "size": sizes[f], "type": file_type(f), "state": states.get(f)}
@@ -126,61 +126,7 @@ def list_dirs(path: str) -> dict:
     }
 
 
-def find_files(root: Path, types: list[str], recursive: bool = True) -> list[Path]:
-    exts = {e for t in types for e in FILE_TYPES.get(t, [])}
-    found: list[Path] = []
-    for dirpath, dirnames, filenames in os.walk(root):
-        # versteckte Ordner, eigene Bildordner und Systemordner auslassen
-        dirnames[:] = sorted(
-            d for d in dirnames if not d.startswith(".") and not d.endswith("_images") and d not in _SKIP_DIRS
-        )
-        for name in sorted(filenames):
-            if name.startswith(("~$", ".")):  # Office-Sperrdateien, versteckte Dateien
-                continue
-            if Path(name).suffix.lower() in exts:
-                found.append(Path(dirpath) / name)
-        if not recursive:
-            break
-    return found
-
-
-def plan_targets(files: list[Path]) -> dict[Path, Path]:
-    """Ziel-.md je Quelldatei; bei gleichem Namen (bericht.pdf + bericht.docx) mit Endung im Namen."""
-    groups: dict[tuple[Path, str], list[Path]] = defaultdict(list)
-    for f in files:
-        groups[(f.parent, f.stem.lower())].append(f)
-    targets: dict[Path, Path] = {}
-    for (_, _), group in groups.items():
-        for f in group:
-            targets[f] = f.with_name(f"{f.name}.md") if len(group) > 1 else f.with_suffix(".md")
-    return targets
-
-
-def status_of(src: Path, md: Path) -> str:
-    """new | current | outdated | foreign"""
-    if not md.exists():
-        return "new"
-    if not is_generated(md):
-        return "foreign"
-    try:
-        return "current" if md.stat().st_mtime >= src.stat().st_mtime else "outdated"
-    except OSError:
-        return "outdated"
-
-
 def scan(path: str, types: list[str], recursive: bool = True) -> dict:
     root = check_path(path)
-    files = find_files(root, types, recursive)
-    targets = plan_targets(files)
-    by_type = Counter(file_type(f) for f in files)
-    states = Counter(status_of(f, targets[f]) for f in files)
-    return {
-        "path": str(root),
-        "total": len(files),
-        "by_type": dict(by_type),
-        "new": states["new"],
-        "current": states["current"],
-        "outdated": states["outdated"],
-        "foreign": states["foreign"],
-        "examples": [str(f.relative_to(root)) for f in files[:8]],
-    }
+    entries = plan_folder(root, types, recursive)
+    return {"path": str(root), **summary(entries), "examples": [e.label for e in entries[:8]]}

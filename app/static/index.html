@@ -163,14 +163,14 @@
         <div class="opt-group">
           <h3>Ausgabe</h3>
           <label class="field"><span>Bilder</span>
-            <select id="image_mode">
+            <select id="image_mode" data-option>
               <option value="files">Als Dateien speichern</option>
               <option value="embed">In Markdown einbetten</option>
               <option value="none">Weglassen</option>
             </select>
           </label>
           <label class="field"><span>Tabellen</span>
-            <select id="table_format">
+            <select id="table_format" data-option>
               <option value="markdown">Markdown</option>
               <option value="html">HTML (für komplexe Tabellen)</option>
             </select>
@@ -179,19 +179,19 @@
 
         <div class="opt-group">
           <h3>Für LLMs</h3>
-          <label class="switch"><input type="checkbox" id="front_matter" checked><span class="track"></span><span>Metadaten-Kopf<small>Titel, Autor, Datum, Quelle</small></span></label>
-          <label class="switch"><input type="checkbox" id="page_markers" checked><span class="track"></span><span>Seitenmarkierungen<small>Für Quellenangaben</small></span></label>
-          <label class="switch"><input type="checkbox" id="chunks"><span class="track"></span><span>RAG-Abschnitte<small>Zusätzliche .chunks.jsonl</small></span></label>
+          <label class="switch"><input type="checkbox" id="front_matter" data-option checked><span class="track"></span><span>Metadaten-Kopf<small>Titel, Autor, Datum, Quelle</small></span></label>
+          <label class="switch"><input type="checkbox" id="page_markers" data-option checked><span class="track"></span><span>Seitenmarkierungen<small>Für Quellenangaben</small></span></label>
+          <label class="switch"><input type="checkbox" id="chunks" data-option><span class="track"></span><span>RAG-Abschnitte<small>Zusätzliche .chunks.jsonl</small></span></label>
           <label class="field nested" id="chunk-size-field"><span>Max. Zeichen pro Abschnitt</span>
-            <input type="number" id="chunk_size" value="2000" min="300" max="20000" step="100">
+            <input type="number" id="chunk_size" data-option value="2000" min="300" max="20000" step="100">
           </label>
         </div>
 
         <div class="opt-group">
           <h3>Erkennung</h3>
-          <label class="switch"><input type="checkbox" id="ocr" checked><span class="track"></span><span>Texterkennung (OCR)<small>Scans und Text in Bildern</small></span></label>
-          <label class="switch"><input type="checkbox" id="strip_header_footer"><span class="track"></span><span>Kopf-/Fußzeilen entfernen<small>Nur PDF</small></span></label>
-          <label class="switch"><input type="checkbox" id="describe_images"><span class="track"></span><span>Bilder beschreiben<small id="vision_info">Lokales Vision-Modell</small></span></label>
+          <label class="switch"><input type="checkbox" id="ocr" data-option checked><span class="track"></span><span>Texterkennung (OCR)<small>Scans und Text in Bildern</small></span></label>
+          <label class="switch"><input type="checkbox" id="strip_header_footer" data-option><span class="track"></span><span>Kopf-/Fußzeilen entfernen<small>Nur PDF</small></span></label>
+          <label class="switch"><input type="checkbox" id="describe_images" data-option><span class="track"></span><span>Bilder beschreiben<small id="vision_info">Lokales Vision-Modell</small></span></label>
         </div>
 
         <div class="opt-group">

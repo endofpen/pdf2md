@@ -74,7 +74,7 @@ TARGETS = {
 }
 
 # Dateien des Projekts, die ins Paket kommen
-PROJECT_FILES = ["app", "tests", "start.sh", "start.bat", "requirements.txt", "README.md", "LICENSE", "OFFLINE.md"]
+PROJECT_FILES = ["app", "tests", "start.sh", "start.bat", "requirements.txt", "README.md", "GLOSSARY.md", "LICENSE", "OFFLINE.md"]
 
 
 

@@ -14,9 +14,10 @@ import argparse
 import sys
 from pathlib import Path
 
-from .converter import Options, PasswordRequired, convert_file, safe_stem
-from .folders import find_files, plan_targets, status_of
-from .formats import FILE_TYPES, file_type
+from .converter import PasswordRequired, convert_file
+from .formats import FILE_TYPES
+from .options import Options
+from .plan import find_files, plan
 
 
 def main() -> int:
@@ -55,47 +56,29 @@ def main() -> int:
         else:
             print(f"✗ nicht gefunden: {p}", file=sys.stderr)
 
-    if args.output:
-        targets = {}
-        for s in sources:
-            name = safe_stem(s.name)
-            target = args.output / name / f"{name}.md"
-            n = 2
-            while target in targets.values():
-                target = args.output / f"{name}_{n}" / f"{name}_{n}.md"
-                n += 1
-            targets[s] = target
-    else:
-        targets = plan_targets(sources)
+    try:
+        opts = Options(
+            image_mode="embed" if args.embed else "none" if args.no_images else "files",
+            table_format="html" if args.html_tables else "markdown",
+            ocr=not args.no_ocr,
+            front_matter=not args.no_front_matter,
+            page_markers=not args.no_page_markers,
+            chunks=args.chunks,
+            chunk_size=args.chunk_size,
+            strip_header_footer=args.strip_header_footer,
+            describe_images=args.describe_images,
+            password=args.password,
+        )
+    except ValueError as exc:
+        ap.error(str(exc))
 
-    opts = Options(
-        image_mode="embed" if args.embed else "none" if args.no_images else "files",
-        table_format="html" if args.html_tables else "markdown",
-        ocr=not args.no_ocr,
-        front_matter=not args.no_front_matter,
-        page_markers=not args.no_page_markers,
-        chunks=args.chunks,
-        chunk_size=args.chunk_size,
-        strip_header_footer=args.strip_header_footer,
-        describe_images=args.describe_images,
-        password=args.password,
-    )
-
+    entries = plan(sources, out_dir=args.output, only_new=not args.force)
     failed = done = skipped = 0
-    for i, src in enumerate(sources, 1):
-        md = targets[src]
-        prefix = f"[{i}/{len(sources)}]"
-        if file_type(src) is None:
-            print(f"{prefix} – {src}: Dateityp nicht unterstützt")
-            skipped += 1
-            continue
-        state = status_of(src, md)
-        if state == "foreign":
-            print(f"{prefix} – {src}: {md.name} existiert und stammt nicht von pdf2md – übersprungen")
-            skipped += 1
-            continue
-        if state == "current" and not args.force:
-            print(f"{prefix} – {src}: bereits aktuell")
+    for i, entry in enumerate(entries, 1):
+        src, md = entry.src, entry.md
+        prefix = f"[{i}/{len(entries)}]"
+        if entry.skipped:
+            print(f"{prefix} – {src}: {entry.skip_reason}")
             skipped += 1
             continue
         try:

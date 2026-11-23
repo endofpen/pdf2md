@@ -173,6 +173,15 @@ curl -OJ http://localhost:8000/api/jobs/<job_id>/report
 curl -OJ http://localhost:8000/api/report
 ```
 
+## Entwicklung
+
+Aufbau und Begriffe stehen in [GLOSSARY.md](GLOSSARY.md). Tests:
+
+```bash
+python tests/unit_test.py    # schnell, ohne echte Umwandlung: Jobs, Umwandlungsplan, Ergebnisdateien, Optionen
+python tests/smoke_test.py   # wandelt die Beispieldateien in tests/ wirklich um
+```
+
 ## Lizenz
 
 AGPL-3.0 (wie die verwendete Bibliothek [PyMuPDF](https://github.com/pymupdf/PyMuPDF)).

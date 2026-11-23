@@ -55,7 +55,12 @@ IMAGE_MIME_EXT = {
     "image/x-ms-bmp": ".bmp",
     "image/tiff": ".tif",
 }
-SAFE_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff"}
+# Rasterbilder, die übernommen und ausgeliefert werden (Endung -> Medientyp)
+IMAGE_MEDIA_TYPES = {
+    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+    ".webp": "image/webp", ".bmp": "image/bmp", ".tif": "image/tiff", ".tiff": "image/tiff",
+}
+SAFE_IMAGE_SUFFIXES = set(IMAGE_MEDIA_TYPES)
 
 Progress = Callable[[int, int], None]
 Cancelled = Callable[[], bool]
