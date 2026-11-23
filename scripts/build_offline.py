@@ -30,6 +30,13 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+# Windows-Konsolen (cp1252) können Zeichen wie ↓ und ✓ nicht darstellen -> nie daran abstürzen
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(errors="replace")
+    except Exception:
+        pass
+
 ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / "build"
 DIST = ROOT / "dist"
