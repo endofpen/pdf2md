@@ -106,7 +106,8 @@ def security_checks(tmp: Path) -> None:
 
 
 def main() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
+    # ignore_cleanup_errors: unter Windows lassen sich noch geöffnete Dateien nicht löschen
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         tmp = Path(tmp)
         for f in SAMPLES.glob("sample.*"):
             shutil.copy2(f, tmp / f.name)
@@ -152,6 +153,10 @@ def main() -> None:
         check("PDF mit Passwort entschlüsselt", "Gescannter Vertrag" in pw.markdown)
 
         security_checks(tmp)
+
+        # Log-Datei der App schließen, damit der Testordner gelöscht werden kann (Windows)
+        import logging
+        logging.shutdown()
 
     if not all(results.values()):
         sys.exit(1)
