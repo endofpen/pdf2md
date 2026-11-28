@@ -5,8 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>pdf2md: Dokumente zu Markdown für lokale LLMs</title>
 <meta name="description" content="Wandelt PDF, Word, PowerPoint, Excel, HTML und E-Mails auf diesem Rechner in Markdown um.">
-<meta name="theme-color" content="#f4f6f6">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%2322252a'/><path d='M9 22V10l4 5 4-5v12M21 10v12m0 0-3-3m3 3 3-3' fill='none' stroke='%234fc5c0' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/></svg>">
+<meta name="theme-color" content="#eef1f5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0a0d14" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230a0d14'/><path d='M9 22V10l4 5 4-5v12M21 10v12m0 0-3-3m3 3 3-3' fill='none' stroke='%235ab9fc' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/></svg>">
 <script>
   // Hell/Dunkel vor dem ersten Zeichnen setzen (Wahl: system | light | dark)
   (function () {
@@ -16,8 +17,8 @@
     document.documentElement.dataset.theme = dark ? "dark" : "light";
   })();
 </script>
-<link rel="preload" href="fonts/outfit-latin-variable.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="fonts/dm-mono-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/geist-mono-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 <script>
   // Die Überschrift kommt einmal beim Laden an; danach (auch beim Wechsel der Ansicht) steht sie

@@ -2,3 +2,8 @@
 .git
 output
 __pycache__
+dokumente
+pdf2md.env
+.idea
+.claude
+.taste-skill

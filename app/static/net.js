@@ -6,6 +6,8 @@
    steht das Netz still und rechnet nicht. Bei „Bewegung reduzieren“ bleibt es stehen, nur das
    Aufleuchten in Zeigernähe bleibt.
 
+   Der Zeiger wird am ganzen Fenster verfolgt, also auch über den (durchscheinenden) Flächen.
+
    Schnittstelle für app.js (window.pdf2mdNet): progress(job.progress), burst(), pulse(). */
 (() => {
   const canvas = document.getElementById("net");
@@ -14,7 +16,7 @@
 
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   const motion = () => !reduced.matches;
-  const PUSH = 140, GLOW = 170, FIRE = 28, MAX_PULSES = 220;
+  const PUSH = 150, GLOW = 190, FIRE = 22, MAX_PULSES = 360;
 
   let W = 0, H = 0, dpr = 1;
   let nodes = [], edges = [], pulses = [];
@@ -36,7 +38,7 @@
   function readColors() {
     const m = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim().match(/^#([0-9a-f]{6})$/i);
     colors = {
-      accent: m ? [0, 2, 4].map(i => parseInt(m[1].slice(i, i + 2), 16)).join(",") : "14,116,121",
+      accent: m ? [0, 2, 4].map(i => parseInt(m[1].slice(i, i + 2), 16)).join(",") : "90,185,252",
       dark: document.documentElement.dataset.theme === "dark",
     };
   }
@@ -48,7 +50,8 @@
     canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
     nodes = []; edges = []; pulses = [];
     const rand = rng(Math.round(W / 80) * 7919 + Math.round(H / 80));
-    const count = Math.max(28, Math.min(84, Math.round(W * H / 24000)));
+    // dicht: etwa ein Knoten auf 80 × 80 px (1440 × 900: rund 200), auf dem Handy etwa 50
+    const count = Math.max(48, Math.min(320, Math.round(W * H / 6400)));
     // „Best candidate“: zufällig verteilt, aber ohne Klumpen
     for (let i = 0; i < count; i++) {
       let best = null, bestD = -1;
@@ -57,7 +60,9 @@
         const d = nodes.reduce((m, n) => Math.min(m, Math.hypot(n.hx - c.x, n.hy - c.y)), 1e9);
         if (d > bestD) { best = c; bestD = d; }
       }
-      nodes.push({ hx: best.x, hy: best.y, x: best.x, y: best.y, vx: 0, vy: 0, act: 0, r: 1.6 + rand() * 1.8, adj: [] });
+      // wenige größere Knotenpunkte, viele kleine
+      const hub = rand() < .12;
+      nodes.push({ hx: best.x, hy: best.y, x: best.x, y: best.y, vx: 0, vy: 0, act: 0, r: hub ? 2.4 + rand() * 1.2 : 1 + rand() * 1.1, hub, adj: [] });
     }
     // jeder Knoten mit seinen 2–3 nächsten Nachbarn verbunden, zu lange Verbindungen weggelassen
     const maxLen = Math.sqrt(W * H / count) * 1.9;
@@ -136,27 +141,33 @@
     if (!W) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
-    const base = colors.dark ? .13 : .11;
+    const base = colors.dark ? .2 : .16;
+    const glowAt = (x, y) => Math.max(0, 1 - Math.hypot(x - pointer.x, y - pointer.y) / GLOW);
     ctx.lineCap = "round";
     for (const e of edges) {
       // Verbindungen in Zeigernähe leuchten auf (auch bei reduzierter Bewegung, das ist keine Bewegung)
-      const glow = Math.max(0, 1 - Math.hypot((e.a.x + e.b.x) / 2 - pointer.x, (e.a.y + e.b.y) / 2 - pointer.y) / GLOW);
-      ctx.strokeStyle = accent(base + glow * .22 + e.act * .45);
-      ctx.lineWidth = 1 + e.act * .8;
+      const glow = glowAt((e.a.x + e.b.x) / 2, (e.a.y + e.b.y) / 2);
+      ctx.strokeStyle = accent(base + glow * glow * .4 + e.act * .5);
+      ctx.lineWidth = .8 + e.act * .9;
       ctx.beginPath(); ctx.moveTo(e.a.x, e.a.y); ctx.lineTo(e.b.x, e.b.y); ctx.stroke();
     }
-    for (const p of pulses) {  // Signal, das an der Verbindung entlangläuft
+    for (const p of pulses) {  // Signal, das an der Verbindung entlangläuft, mit kurzem Schweif
+      const t0 = Math.max(0, p.t - .18);
       const x = p.from.x + (p.to.x - p.from.x) * p.t, y = p.from.y + (p.to.y - p.from.y) * p.t;
-      ctx.fillStyle = accent(.35 + p.s * .55);
-      ctx.beginPath(); ctx.arc(x, y, 1.5 + p.s * 1.4, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = accent(.2 + p.s * .45);
+      ctx.lineWidth = 1.2 + p.s;
+      ctx.beginPath(); ctx.moveTo(p.from.x + (p.to.x - p.from.x) * t0, p.from.y + (p.to.y - p.from.y) * t0); ctx.lineTo(x, y); ctx.stroke();
+      ctx.fillStyle = accent(.45 + p.s * .55);
+      ctx.beginPath(); ctx.arc(x, y, 1.2 + p.s * 1.2, 0, Math.PI * 2); ctx.fill();
     }
     for (const n of nodes) {
-      const r = n.r + n.act * 2.2;
-      if (n.act > .05) {
-        ctx.fillStyle = accent(n.act * .15);
-        ctx.beginPath(); ctx.arc(n.x, n.y, r * 3.2, 0, Math.PI * 2); ctx.fill();
+      const glow = glowAt(n.x, n.y);
+      const r = n.r + n.act * 2 + glow * .6;
+      if (n.act > .05 || (n.hub && glow > .2)) {
+        ctx.fillStyle = accent(Math.max(n.act, n.hub ? glow * .6 : 0) * .16);
+        ctx.beginPath(); ctx.arc(n.x, n.y, r * 3.4, 0, Math.PI * 2); ctx.fill();
       }
-      ctx.fillStyle = accent(.3 + n.act * .6);
+      ctx.fillStyle = accent((n.hub ? .42 : .3) + glow * .4 + n.act * .6);
       ctx.beginPath(); ctx.arc(n.x, n.y, r, 0, Math.PI * 2); ctx.fill();
     }
   }
