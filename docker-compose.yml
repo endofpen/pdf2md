@@ -10,10 +10,13 @@ services:
       - FOLDER_ROOTS=/dokumente
       # Optional: Upload-Ergebnisse zusätzlich in ./output ablegen
       - OUTPUT_DIR=/output
-      # Optional: Bildbeschreibung per Ollama auf dem Host
-      - VISION_API=ollama
+      # Optional: Bildbeschreibung per Ollama auf dem Host …
       - VISION_URL=http://host.docker.internal:11434
       - VISION_MODEL=qwen2.5vl:7b
+      # … oder per OpenAI-kompatiblem Server (URL meist auf /v1, Schlüssel falls nötig):
+      # - VISION_URL=https://llm.example.com/v1
+      # - VISION_MODEL=nemotron-vlm
+      # - VISION_API_KEY=dein-schluessel
     volumes:
       # Deinen Dokumente-Ordner hier eintragen (links: Pfad auf deinem Rechner).
       # Die Markdown-Dateien werden direkt daneben gespeichert.

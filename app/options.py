@@ -35,6 +35,7 @@ class Options:
     chunks: bool = False
     chunk_size: int = field(default=2000, metadata=_range(300, 20000))
     describe_images: bool = False
+    vision_model: str = ""  # Kennung des Modells für die Bildbeschreibung (leer = Standardmodell)
     password: str | None = field(default=None, metadata=_SECRET)
     dpi: int = field(default=150, metadata=_range(72, 600, internal=True))
 

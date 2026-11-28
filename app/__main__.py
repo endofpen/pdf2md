@@ -6,8 +6,11 @@ import webbrowser
 
 import uvicorn
 
+from .settings import load_env_file
+
 
 def main() -> None:
+    load_env_file()
     host = os.getenv("HOST", "127.0.0.1")
     port = int(os.getenv("PORT", "8000"))
     url = f"http://{'localhost' if host in ('0.0.0.0', '127.0.0.1') else host}:{port}"

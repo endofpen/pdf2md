@@ -1,14 +1,13 @@
-name: Offline-Pakete
+name: Offline-Paket (Windows)
 
-# Baut Offline-Pakete (portables Python + alle Abhängigkeiten) für Windows, Linux und macOS
-# sowie Docker-Images für amd64 und arm64 – jeweils nativ auf einem passenden Runner.
-# Jedes Paket wird direkt nach dem Bauen auf demselben Runner ohne Paket-Index/Internet getestet
-# und bei Tags (v*) sofort an das Release gehängt.
+# Baut das Offline-Paket für Windows (portables Python + alle Abhängigkeiten) auf einem
+# Windows-Runner, testet es dort ohne Paket-Index/Internet und hängt es bei Tags (v*) an das Release.
+# Linux-, macOS- und Docker-Pakete lassen sich weiterhin lokal bauen (scripts/build_offline.py).
 #
-# Es werden bewusst KEINE Workflow-Artefakte verwendet: die Pakete sind mehrere GB groß und
-# würden das Artefakt-Kontingent des Kontos füllen. Dauerhaft liegen sie nur am Release.
+# Es werden bewusst KEINE Workflow-Artefakte verwendet: das Paket ist mehrere hundert MB groß und
+# würde das Artefakt-Kontingent des Kontos füllen. Dauerhaft liegt es nur am Release.
 #
-# Läuft bei Tags und auf Knopfdruck (Actions → Offline-Pakete → Run workflow; dann nur Bauen + Testen).
+# Läuft bei Tags und auf Knopfdruck (Actions → Offline-Paket (Windows) → Run workflow; dann nur Bauen + Testen).
 on:
   push:
     tags: ["v*"]
@@ -20,6 +19,7 @@ permissions:
 env:
   GH_TOKEN: ${{ github.token }}
   IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+  PACKAGE: pdf2md-offline-windows-x64.zip
 
 jobs:
   release:
@@ -33,34 +33,21 @@ jobs:
             echo "Release $TAG existiert bereits"; exit 0
           fi
           cat > notes.md <<'EOF'
-          ## Offline-Pakete – laufen ohne Internet und ohne installiertes Python
+          ## Offline-Paket für Windows – läuft ohne Internet und ohne installiertes Python
 
           | Datei | System | Start |
           |---|---|---|
           | `pdf2md-offline-windows-x64.zip` | Windows 10/11 (64 Bit) | entpacken → `start.bat` doppelklicken |
-          | `pdf2md-offline-linux-x64.tar.gz` | Linux (x86_64) | `tar xzf …` → `./pdf2md/start.sh` |
-          | `pdf2md-offline-linux-arm64.tar.gz` | Linux (ARM64) | `tar xzf …` → `./pdf2md/start.sh` |
-          | `pdf2md-offline-macos-arm64.tar.gz` | macOS (Apple Silicon) | `tar xzf …` → `./pdf2md/start.sh` |
-          | `pdf2md-docker-image-amd64.tar.gz` | Docker auf Intel/AMD | `docker load -i …` → `docker run -p 8000:8000 pdf2md:latest` |
-          | `pdf2md-docker-image-arm64.tar.gz` | Docker auf Apple Silicon / ARM | `docker load -i …` → `docker run -p 8000:8000 pdf2md:latest` |
 
           Danach http://localhost:8000 öffnen. Details: siehe OFFLINE.md.
           EOF
           gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "$TAG" --notes-file notes.md --verify-tag
 
-  package:
+  windows:
     needs: release
     # auch ohne Release-Job (workflow_dispatch) laufen
     if: ${{ !cancelled() && needs.release.result != 'failure' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: windows-latest, target: windows-x64, file: pdf2md-offline-windows-x64.zip }
-          - { os: ubuntu-latest, target: linux-x64, file: pdf2md-offline-linux-x64.tar.gz }
-          - { os: ubuntu-24.04-arm, target: linux-arm64, file: pdf2md-offline-linux-arm64.tar.gz }
-          - { os: macos-latest, target: macos-arm64, file: pdf2md-offline-macos-arm64.tar.gz }
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     env:
       NO_BROWSER: "1"
     steps:
@@ -69,19 +56,14 @@ jobs:
         with:
           python-version: "3.12"
       - name: Paket bauen
-        run: python scripts/build_offline.py ${{ matrix.target }}
+        run: python scripts/build_offline.py windows-x64
 
       # Getestet wird das fertige Archiv, entpackt in einen eigenen Ordner (nicht der Checkout)
-      - name: Entpacken (Windows)
-        if: runner.os == 'Windows'
+      - name: Entpacken
         shell: pwsh
-        run: Expand-Archive "dist/${{ matrix.file }}" -DestinationPath run
-      - name: Entpacken (Linux/macOS)
-        if: runner.os != 'Windows'
-        run: mkdir run && tar xzf "dist/${{ matrix.file }}" -C run
+        run: Expand-Archive "dist/$env:PACKAGE" -DestinationPath run
 
-      - name: Smoke-Test ohne Internet (Windows)
-        if: runner.os == 'Windows'
+      - name: Smoke-Test ohne Internet
         working-directory: run
         env:
           PIP_NO_INDEX: "1"
@@ -90,18 +72,8 @@ jobs:
           NO_PROXY: localhost,127.0.0.1
         shell: cmd
         run: pdf2md\python\python.exe pdf2md\tests\smoke_test.py
-      - name: Smoke-Test ohne Internet (Linux/macOS)
-        if: runner.os != 'Windows'
-        working-directory: run
-        env:
-          PIP_NO_INDEX: "1"
-          HTTP_PROXY: http://127.0.0.1:9
-          HTTPS_PROXY: http://127.0.0.1:9
-          NO_PROXY: localhost,127.0.0.1
-        run: pdf2md/python/bin/python3 pdf2md/tests/smoke_test.py
 
-      - name: Webserver über Startskript testen (Windows)
-        if: runner.os == 'Windows'
+      - name: Webserver über Startskript testen
         working-directory: run
         env:
           PIP_NO_INDEX: "1"
@@ -121,55 +93,8 @@ jobs:
           $md = curl.exe -sf "http://127.0.0.1:8000/api/jobs/$job/items/0/markdown"
           if (-not ($md -join "`n").Contains("Gescannter Vertrag")) { Write-Error "OCR-Text fehlt"; exit 1 }
           Write-Host "Webserver OK"
-      - name: Webserver über Startskript testen (Linux/macOS)
-        if: runner.os != 'Windows'
-        working-directory: run
-        env:
-          PIP_NO_INDEX: "1"
-          HTTP_PROXY: http://127.0.0.1:9
-          HTTPS_PROXY: http://127.0.0.1:9
-          NO_PROXY: localhost,127.0.0.1
-        run: |
-          PORT=8000 ./pdf2md/start.sh > server.log 2>&1 &
-          for i in $(seq 60); do curl -sf http://127.0.0.1:8000/healthz && break; sleep 2; done
-          PY=pdf2md/python/bin/python3
-          JOB=$(curl -sf -F files=@pdf2md/tests/sample.pdf -F files=@pdf2md/tests/sample.docx http://127.0.0.1:8000/api/upload | $PY -c "import json,sys;print(json.load(sys.stdin)['job_id'])")
-          for i in $(seq 90); do
-            STATE=$(curl -sf http://127.0.0.1:8000/api/jobs/$JOB | $PY -c "import json,sys;print(json.load(sys.stdin)['state'])")
-            [ "$STATE" = done ] && break; sleep 2
-          done
-          cat server.log
-          curl -sf http://127.0.0.1:8000/api/jobs/$JOB | $PY -c "import json,sys;d=json.load(sys.stdin);[print(i['filename'],i['status'],i.get('error') or '') for i in d['items']];sys.exit(0 if all(i['status']=='done' for i in d['items']) else 1)"
-          curl -sf http://127.0.0.1:8000/api/jobs/$JOB/items/0/markdown -o result.md
-          grep -q "Gescannter Vertrag" result.md && echo "Webserver OK"
 
       - name: An Release hängen
         if: env.IS_TAG == 'true'
         shell: bash
-        run: gh release upload "$GITHUB_REF_NAME" "dist/${{ matrix.file }}" -R "$GITHUB_REPOSITORY" --clobber
-
-  docker:
-    needs: release
-    if: ${{ !cancelled() && needs.release.result != 'failure' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: ubuntu-latest, arch: amd64 }
-          - { os: ubuntu-24.04-arm, arch: arm64 }
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-      - name: Image bauen und exportieren (nativ ${{ matrix.arch }})
-        run: python scripts/build_offline.py --only-docker
-      - name: Image ohne Netzwerk testen
-        run: |
-          docker image rm pdf2md:latest
-          docker load -i dist/pdf2md-docker-image-${{ matrix.arch }}.tar.gz
-          docker run --rm --network none -v "$PWD/tests:/srv/tests:ro" pdf2md:latest python tests/smoke_test.py
-      - name: An Release hängen
-        if: env.IS_TAG == 'true'
-        run: gh release upload "$GITHUB_REF_NAME" "dist/pdf2md-docker-image-${{ matrix.arch }}.tar.gz" -R "$GITHUB_REPOSITORY" --clobber
+        run: gh release upload "$GITHUB_REF_NAME" "dist/$PACKAGE" -R "$GITHUB_REPOSITORY" --clobber

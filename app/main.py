@@ -13,15 +13,17 @@ from urllib.parse import quote
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse, Response, StreamingResponse
+from fastapi.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, diagnostics, folders, security, vision
+from . import __version__, diagnostics, folders, security, settings, vision
 from .formats import FILE_TYPES, TYPE_LABELS, file_type
 from .jobs import Job, JobError, JobManager
 from .options import Options
 from .outputs import Outputs
 from .plan import Entry, plan_folder, unique_names
 
+_from_env_file = settings.load_env_file()  # vor allen Einstellungen lesen
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = Path(os.getenv("DATA_DIR", Path(tempfile.gettempdir()) / "pdf2md"))
 OUTPUT_DIR = os.getenv("OUTPUT_DIR")  # optional: Upload-Ergebnisse zusätzlich hier ablegen
@@ -36,6 +38,8 @@ def _export(job: Job, out: Outputs) -> None:
 
 
 diagnostics.setup_logging(DATA_DIR)
+if _from_env_file:  # nur Namen protokollieren, nie Werte (API-Schlüssel)
+    diagnostics.log.info("Einstellungen aus pdf2md.env: %s", ", ".join(_from_env_file))
 app = FastAPI(title="PDF → Markdown", version=__version__)
 manager = JobManager(DATA_DIR / "jobs", JOB_TTL, on_item_done=_export if OUTPUT_DIR else None)
 
@@ -90,9 +94,7 @@ def _outputs(job_id: str, idx: int) -> Outputs:
 # --------------------------------------------------------------------- API
 @app.get("/api/info")
 def info() -> dict:
-    cfg = vision.config()
     return {
-        "vision": {"api": cfg["api"], "url": cfg["url"], "model": cfg["model"]},
         "output_dir": OUTPUT_DIR,
         "max_upload_mb": MAX_MB,
         "file_types": [{"id": t, "label": TYPE_LABELS[t], "extensions": FILE_TYPES[t]} for t in FILE_TYPES],
@@ -286,6 +288,54 @@ def job_report(job_id: str):
 @app.get("/api/report")
 def full_report():
     return _report_response(manager.report_data(50), "alle")
+
+
+# ------------------------------------------------------------ Vision-Modelle
+def _vision_call(fn, *args):
+    try:
+        return fn(*args)
+    except vision.VisionError as exc:
+        raise HTTPException(400, str(exc))
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc))
+
+
+async def _vision_form(request: Request) -> dict:
+    return {k: v for k, v in (await request.form()).items() if isinstance(v, str)}
+
+
+@app.get("/api/vision/models")
+def vision_models() -> dict:
+    return {"editable": vision.editable(), "default": vision.default_id(),
+            "models": [m.public() for m in vision.models()]}
+
+
+@app.post("/api/vision/models")
+async def vision_create(request: Request) -> dict:
+    return _vision_call(vision.save, await _vision_form(request)).public()
+
+
+@app.put("/api/vision/models/{model_id}")
+async def vision_update(model_id: str, request: Request) -> dict:
+    return _vision_call(vision.save, await _vision_form(request), model_id).public()
+
+
+@app.delete("/api/vision/models/{model_id}")
+def vision_delete(model_id: str) -> dict:
+    _vision_call(vision.delete, model_id)
+    return {"ok": True}
+
+
+@app.post("/api/vision/test")
+async def vision_test(request: Request) -> dict:
+    """Testbild mit den Eingaben aus dem Formular senden (auch ungespeichert)."""
+    form = await _vision_form(request)
+    return await run_in_threadpool(_vision_call, vision.test, form, form.get("id") or None)
+
+
+@app.get("/api/vision/test-image.png")
+def vision_test_image() -> Response:
+    return Response(vision.test_image(), media_type="image/png", headers={"Cache-Control": "max-age=86400"})
 
 
 @app.get("/healthz")

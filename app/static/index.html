@@ -2,8 +2,10 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>pdf2md</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>pdf2md: Dokumente zu Markdown für lokale LLMs</title>
+<meta name="description" content="Wandelt PDF, Word, PowerPoint, Excel, HTML und E-Mails auf diesem Rechner in Markdown um.">
+<meta name="theme-color" content="#f4f6f6">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%2322252a'/><path d='M9 22V10l4 5 4-5v12M21 10v12m0 0-3-3m3 3 3-3' fill='none' stroke='%234fc5c0' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/></svg>">
 <script>
   // Hell/Dunkel vor dem ersten Zeichnen setzen (Wahl: system | light | dark)
@@ -14,11 +16,17 @@
     document.documentElement.dataset.theme = dark ? "dark" : "light";
   })();
 </script>
-<link rel="preload" href="fonts/barlow-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="fonts/courier-prime-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/outfit-latin-variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/dm-mono-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
+<script>
+  // Die Überschrift kommt einmal beim Laden an; danach (auch beim Wechsel der Ansicht) steht sie
+  document.documentElement.classList.add("m-enter");
+  setTimeout(function () { document.documentElement.classList.remove("m-enter"); }, 1400);
+</script>
 </head>
 <body>
+<canvas id="net" aria-hidden="true"></canvas>
 <!-- Icon-Set (offline, nach Lucide) -->
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none">
   <defs>
@@ -35,6 +43,8 @@
     <symbol id="i-excel" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/><path d="M9 9v12"/></symbol>
     <symbol id="i-html" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></symbol>
     <symbol id="i-email" viewBox="0 0 24 24"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="M5 12h14"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
     <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
     <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></symbol>
@@ -66,8 +76,8 @@
       <span class="brand-name">pdf2md</span>
     </a>
     <nav class="nav" aria-label="Hauptnavigation">
-      <button class="nav-item active" data-nav="convert"><svg class="ic"><use href="#i-convert"/></svg>Umwandeln</button>
-      <button class="nav-item" data-nav="history"><svg class="ic"><use href="#i-history"/></svg>Verlauf <span id="history-count" class="count" hidden></span></button>
+      <button class="nav-item active" data-nav="convert" aria-current="page">Umwandeln</button>
+      <button class="nav-item" data-nav="history">Verlauf <span id="history-count" class="count" hidden></span></button>
     </nav>
     <span class="offline-badge" title="Alle Verarbeitung findet lokal statt. Es werden keine Daten übertragen."><svg class="ic"><use href="#i-shield"/></svg><span>Bleibt auf diesem Rechner</span></span>
     <div class="theme-switch" role="radiogroup" aria-label="Darstellung">
@@ -191,7 +201,12 @@
           <h3>Erkennung</h3>
           <label class="switch"><input type="checkbox" id="ocr" data-option checked><span class="track"></span><span>Texterkennung (OCR)<small>Scans und Text in Bildern</small></span></label>
           <label class="switch"><input type="checkbox" id="strip_header_footer" data-option><span class="track"></span><span>Kopf-/Fußzeilen entfernen<small>Nur PDF</small></span></label>
-          <label class="switch"><input type="checkbox" id="describe_images" data-option><span class="track"></span><span>Bilder beschreiben<small id="vision_info">Lokales Vision-Modell</small></span></label>
+          <label class="switch"><input type="checkbox" id="describe_images" data-option><span class="track"></span><span>Bilder beschreiben<small>Text zu jedem Bild, per Vision-Modell</small></span></label>
+          <div class="field nested" id="vision-field">
+            <label for="vision_model">Modell</label>
+            <select id="vision_model" data-option></select>
+            <button type="button" class="link" id="manage-models">Modelle verwalten</button>
+          </div>
         </div>
 
         <div class="opt-group">
@@ -283,10 +298,62 @@
   </div>
 </dialog>
 
+<!-- Vision-Modelle -->
+<dialog id="models-dlg" class="models-dlg" aria-labelledby="models-title">
+  <div class="dialog">
+    <div class="dialog-head">
+      <h2 id="models-title">Modelle für Bildbeschreibung</h2>
+      <button type="button" class="icon-btn" id="models-close" aria-label="Schließen"><svg class="ic"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="models-body">
+      <nav class="model-list" aria-label="Modelle">
+        <ul id="model-list"></ul>
+        <button type="button" class="btn sm" id="model-new"><svg class="ic"><use href="#i-plus"/></svg>Neues Modell</button>
+      </nav>
+      <form id="model-form" class="model-form" novalidate autocomplete="off">
+        <p id="model-note" class="model-note" hidden></p>
+        <label class="field"><span>Name</span>
+          <input type="text" id="m-name" placeholder="z. B. Nemotron Firma"></label>
+        <label class="field"><span>Adresse</span>
+          <input type="text" id="m-url" class="mono" placeholder="https://llm.example.com/v1" inputmode="url" spellcheck="false">
+          <small>Basis-URL wie bei OpenCode, meist mit /v1 am Ende</small></label>
+        <label class="field"><span>Modellname</span>
+          <input type="text" id="m-model" class="mono" placeholder="nemotron-vlm" spellcheck="false">
+          <small>Genau so geschrieben, wie der Server das Modell führt</small></label>
+        <div class="field">
+          <label for="m-key">API-Schlüssel</label>
+          <input type="password" id="m-key" autocomplete="new-password" placeholder="Nur wenn der Server einen verlangt">
+          <small id="m-key-hint"></small>
+        </div>
+        <label class="field"><span>Schnittstelle</span>
+          <select id="m-api">
+            <option value="auto">Automatisch erkennen</option>
+            <option value="openai">OpenAI-kompatibel (vLLM, NIM, LiteLLM, LM Studio …)</option>
+            <option value="ollama">Ollama</option>
+          </select></label>
+
+        <section class="probe" id="probe" data-level="idle" aria-live="polite">
+          <figure class="probe-img">
+            <img src="api/vision/test-image.png" width="64" height="64" alt="Testbild: roter Kreis auf weißem Grund">
+            <figcaption>Testbild</figcaption>
+          </figure>
+          <div class="probe-text" id="probe-text"></div>
+        </section>
+      </form>
+    </div>
+    <div class="dialog-foot models-foot">
+      <button type="button" class="btn quiet-danger" id="model-delete"><svg class="ic"><use href="#i-trash"/></svg>Löschen</button>
+      <button type="button" class="btn" id="model-test">Verbindung testen</button>
+      <button type="button" class="btn primary" id="model-save">Speichern</button>
+    </div>
+  </div>
+</dialog>
+
 <div id="toast" class="toast" role="status" hidden></div>
 
 <script src="vendor/marked.min.js"></script>
 <script src="vendor/purify.min.js"></script>
+<script src="net.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

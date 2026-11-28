@@ -1,13 +1,21 @@
-"""Optionale Bildbeschreibung über ein lokales Vision-Modell.
+"""Bildbeschreibung über Vision-Modelle: gespeicherte Modelle, Aufruf und Verbindungstest.
 
-Unterstützt Ollama (Standard) und OpenAI-kompatible Server (z.B. LM Studio,
-llama.cpp server, vLLM). Konfiguration über Umgebungsvariablen:
+Ein *Modell* ist eine Zugangs-Konfiguration: Name, Basis-URL, Modellname, optional API-Schlüssel
+und Schnittstelle. Zwei Schnittstellen decken praktisch alle Server ab:
 
-    VISION_API      ollama | openai               (Standard: ollama)
-    VISION_URL      Basis-URL des Servers          (Standard: http://localhost:11434)
-    VISION_MODEL    Modellname                     (Standard: qwen2.5vl:7b)
-    VISION_PROMPT   Eigener Prompt (optional)
-    VISION_TIMEOUT  Timeout in Sekunden            (Standard: 180)
+* ``openai``: die OpenAI-kompatible Chat-API (``…/v1/chat/completions``). Die sprechen vLLM,
+  NVIDIA NIM, LiteLLM, LM Studio, llama.cpp, Open WebUI, Firmen-Gateways und Ollama selbst.
+* ``ollama``: die eigene Ollama-API (``/api/chat``).
+
+Woher Modelle kommen:
+
+* das Modell aus Umgebungsvariablen bzw. ``pdf2md.env`` (Kennung ``env``, nur lesbar):
+  ``VISION_URL``, ``VISION_MODEL``, ``VISION_API_KEY``, ``VISION_API``. Ohne Angaben ist das
+  ein lokales Ollama mit ``qwen2.5vl:7b``.
+* in der Oberfläche angelegte Modelle, gespeichert in ``<CONFIG_DIR>/vision-models.json``.
+
+Für alle gelten ``VISION_PROMPT``, ``VISION_TIMEOUT`` (Sekunden, Standard 180) und
+``VISION_MAX_TOKENS`` (optional). API-Schlüssel verlassen dieses Modul nie Richtung Oberfläche.
 """
 
 from __future__ import annotations
@@ -15,9 +23,20 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
+import struct
+import threading
+import time
 import urllib.error
 import urllib.request
+import uuid
+import zlib
+from dataclasses import asdict, dataclass
 from pathlib import Path
+from urllib.parse import urlparse
+
+from .formats import IMAGE_MEDIA_TYPES
+from .settings import config_dir
 
 DEFAULT_PROMPT = (
     "Beschreibe dieses Bild aus einem PDF-Dokument präzise auf Deutsch, damit ein "
@@ -25,69 +44,296 @@ DEFAULT_PROMPT = (
     "wieder. Bei Diagrammen: Achsen, Werte und Kernaussage. Bei Tabellen: als "
     "Markdown-Tabelle. Keine Einleitung, nur die Beschreibung."
 )
+APIS = ("auto", "openai", "ollama")
+ENV_ID = "env"
+_THINK_RE = re.compile(r"<think>.*?</think>\s*", re.S)
+_LOCK = threading.Lock()
 
 
-def config() -> dict:
-    api = os.getenv("VISION_API", "ollama").lower()
-    default_url = "http://localhost:11434" if api == "ollama" else "http://localhost:1234/v1"
+class VisionError(Exception):
+    """Ungültige Eingabe oder unbekanntes Modell (Meldung ist für die Oberfläche gedacht)."""
+
+
+@dataclass(frozen=True)
+class Model:
+    id: str
+    name: str
+    url: str
+    model: str
+    key: str | None = None
+    api: str = "auto"  # auto | openai | ollama
+
+    @property
+    def resolved_api(self) -> str:
+        """``auto``: OpenAI-kompatibel bei API-Schlüssel oder URL auf /v1, sonst Ollama."""
+        if self.api in ("openai", "ollama"):
+            return self.api
+        return "openai" if self.key or self.url.rstrip("/").endswith("/v1") else "ollama"
+
+    @property
+    def editable(self) -> bool:
+        return self.id != ENV_ID
+
+    def public(self) -> dict:
+        """Für die Oberfläche: alles außer dem Schlüssel, nur ob einer gesetzt ist."""
+        host = urlparse(self.url).netloc or self.url
+        source = "saved" if self.editable else ("env" if _env_configured() else "builtin")
+        return {"id": self.id, "name": self.name, "url": self.url, "host": host, "model": self.model,
+                "api": self.api, "resolved_api": self.resolved_api, "key_set": bool(self.key),
+                "editable": self.editable, "source": source}
+
+
+# ------------------------------------------------------------------ Speicher
+def _store() -> Path:
+    return config_dir() / "vision-models.json"
+
+
+def _load_saved() -> list[Model]:
+    try:
+        data = json.loads(_store().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    fields = Model.__dataclass_fields__
+    return [Model(**{k: v for k, v in m.items() if k in fields}) for m in data.get("models", [])]
+
+
+def _write_saved(models: list[Model]) -> None:
+    path = _store()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    # Datei enthält API-Schlüssel: nur für den eigenen Benutzer lesbar
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump({"models": [asdict(m) for m in models]}, fh, ensure_ascii=False, indent=1)
+    tmp.replace(path)
+
+
+def _env_model() -> Model:
+    url = os.getenv("VISION_URL", "").strip().rstrip("/")
+    key = os.getenv("VISION_API_KEY", "").strip() or None
+    api = os.getenv("VISION_API", "").strip().lower()
+    api = api if api in ("openai", "ollama") else "auto"
+    configured = bool(url or os.getenv("VISION_MODEL", "").strip() or key)
+    if not url:
+        url = "http://localhost:1234/v1" if api == "openai" else "http://localhost:11434"
+    return Model(id=ENV_ID, name="Aus pdf2md.env" if configured else "Ollama auf diesem Rechner",
+                 url=url, model=os.getenv("VISION_MODEL", "").strip() or "qwen2.5vl:7b", key=key, api=api)
+
+
+def _env_configured() -> bool:
+    return any(os.getenv(k, "").strip() for k in ("VISION_URL", "VISION_MODEL", "VISION_API_KEY"))
+
+
+def models() -> list[Model]:
+    """Alle Modelle, das Standardmodell zuerst."""
+    saved = _load_saved()
+    env = _env_model()
+    return [env, *saved] if _env_configured() or not saved else [*saved, env]
+
+
+def default_id() -> str:
+    return models()[0].id
+
+
+def get(model_id: str | None = None) -> Model:
+    if not model_id:
+        return models()[0]
+    for m in models():
+        if m.id == model_id or m.name.lower() == model_id.lower():
+            return m
+    raise VisionError(f"Modell {model_id} gibt es nicht mehr. Bitte unter Optionen ein anderes wählen.")
+
+
+def editable() -> bool:
+    """Modelle anlegen, ändern und testen nur, wenn pdf2md lokal läuft (oder VISION_SETTINGS=on).
+    Sonst könnte jeder im Netz Bilder an einen eigenen Server umleiten."""
+    if os.getenv("VISION_SETTINGS", "").lower() in ("1", "on", "true", "yes"):
+        return True
+    return os.getenv("HOST", "127.0.0.1") in ("127.0.0.1", "localhost", "::1")
+
+
+def _check_editable() -> None:
+    if not editable():
+        raise PermissionError("Modelle lassen sich nur an dem Rechner ändern, auf dem pdf2md läuft (VISION_SETTINGS=on erlaubt es).")
+
+
+def _clean(fields: dict, current: Model | None) -> Model:
+    name = str(fields.get("name") or "").strip()
+    url = str(fields.get("url") or "").strip().rstrip("/")
+    model = str(fields.get("model") or "").strip()
+    api = str(fields.get("api") or "auto").strip().lower()
+    if url.endswith("/chat/completions"):
+        url = url[: -len("/chat/completions")]
+    if urlparse(url).scheme not in ("http", "https") or not urlparse(url).netloc:
+        raise VisionError("Bitte eine Adresse mit http:// oder https:// angeben, z. B. https://llm.example.com/v1")
+    if not model:
+        raise VisionError("Bitte den Modellnamen angeben, so wie der Server ihn führt.")
+    if api not in APIS:
+        raise VisionError("Schnittstelle muss auto, openai oder ollama sein.")
+    key = str(fields.get("key") or "").strip() or None
+    if key is None and current is not None and not fields.get("clear_key"):
+        # Gespeicherten Schlüssel nur an dieselbe Adresse weitergeben, nie an eine neue
+        if current.url == url:
+            key = current.key
+        elif current.key:
+            raise VisionError("Die Adresse wurde geändert. Bitte den API-Schlüssel erneut eingeben.")
+    return Model(id=current.id if current else uuid.uuid4().hex[:12], name=name or model, url=url,
+                 model=model, key=key, api=api)
+
+
+def save(fields: dict, model_id: str | None = None) -> Model:
+    """Neues Modell anlegen (ohne ``model_id``) oder ein gespeichertes ändern. Ein leeres
+    Schlüsselfeld behält den gespeicherten Schlüssel, ``clear_key`` entfernt ihn."""
+    _check_editable()
+    with _LOCK:
+        saved = _load_saved()
+        current = next((m for m in saved if m.id == model_id), None) if model_id else None
+        if model_id and current is None:
+            raise VisionError("Dieses Modell kann hier nicht geändert werden.")
+        new = _clean(fields, current)
+        _write_saved([new if m.id == new.id else m for m in saved] if current else [*saved, new])
+    return new
+
+
+def delete(model_id: str) -> None:
+    _check_editable()
+    with _LOCK:
+        saved = _load_saved()
+        if not any(m.id == model_id for m in saved):
+            raise VisionError("Dieses Modell kann hier nicht gelöscht werden.")
+        _write_saved([m for m in saved if m.id != model_id])
+
+
+# ------------------------------------------------------------------ Aufruf
+def _settings() -> dict:
+    max_tokens = os.getenv("VISION_MAX_TOKENS", "").strip()
     return {
-        "api": api,
-        "url": os.getenv("VISION_URL", default_url).rstrip("/"),
-        "model": os.getenv("VISION_MODEL", "qwen2.5vl:7b"),
-        "prompt": os.getenv("VISION_PROMPT", DEFAULT_PROMPT),
-        "timeout": float(os.getenv("VISION_TIMEOUT", "180")),
+        "prompt": os.getenv("VISION_PROMPT") or DEFAULT_PROMPT,
+        "timeout": float(os.getenv("VISION_TIMEOUT") or 180),
+        "max_tokens": int(max_tokens) if max_tokens else None,
     }
 
 
-def _post(url: str, payload: dict, timeout: float) -> dict:
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
+def _post(url: str, payload: dict, timeout: float, key: str | None) -> dict:
+    headers = {"Content-Type": "application/json"}
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode())
     except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403):
+            hint = "API-Schlüssel prüfen" if key else "Server verlangt einen API-Schlüssel"
+            raise RuntimeError(f"Zugriff verweigert (HTTP {exc.code}) von {url}: {hint}") from exc
         body = exc.read().decode(errors="replace")[:300]
+        if exc.code == 404:
+            body += " (Adresse und Modellname prüfen; OpenAI-kompatible Server enden meist auf /v1)"
         raise RuntimeError(f"HTTP {exc.code} von {url}: {body}") from exc
     except urllib.error.URLError as exc:
-        raise RuntimeError(f"Vision-Server {url} nicht erreichbar ({exc.reason})") from exc
+        raise RuntimeError(f"Server {url} nicht erreichbar ({exc.reason})") from exc
+    except TimeoutError as exc:
+        raise RuntimeError(f"Keine Antwort von {url} innerhalb von {timeout:.0f} s") from exc
+    except ValueError as exc:
+        raise RuntimeError(f"Antwort von {url} ist kein JSON. Ist die Adresse richtig?") from exc
 
 
-def describe_image(path: Path) -> str:
-    cfg = config()
-    b64 = base64.b64encode(Path(path).read_bytes()).decode()
-    if cfg["api"] == "openai":
-        mime = "image/jpeg" if path.suffix.lower() in (".jpg", ".jpeg") else "image/png"
-        data = _post(
-            cfg["url"] + "/chat/completions",
-            {
-                "model": cfg["model"],
-                "messages": [
-                    {
-                        "role": "user",
-                        "content": [
-                            {"type": "text", "text": cfg["prompt"]},
-                            {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
-                        ],
-                    }
-                ],
-                "temperature": 0.1,
-            },
-            cfg["timeout"],
-        )
-        return data["choices"][0]["message"]["content"].strip()
+def _text(content) -> str:
+    """Antworttext: manche Server liefern eine Liste von Teilen statt eines Strings;
+    Denk-Abschnitte von Reasoning-Modellen (<think>…</think>) werden entfernt."""
+    if isinstance(content, list):
+        content = "".join(p.get("text", "") for p in content if isinstance(p, dict))
+    return _THINK_RE.sub("", content or "").strip()
 
-    data = _post(
-        cfg["url"] + "/api/chat",
-        {
-            "model": cfg["model"],
-            "stream": False,
-            "messages": [{"role": "user", "content": cfg["prompt"], "images": [b64]}],
-            "options": {"temperature": 0.1},
-        },
-        cfg["timeout"],
-    )
-    return data["message"]["content"].strip()
+
+def _ask(m: Model, image: bytes, mime: str, prompt: str, timeout: float, max_tokens: int | None) -> str:
+    b64 = base64.b64encode(image).decode()
+    if m.resolved_api == "openai":
+        payload = {
+            "model": m.model,
+            "messages": [{"role": "user", "content": [
+                {"type": "text", "text": prompt},
+                {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
+            ]}],
+            "temperature": 0.1,
+        }
+        if max_tokens:
+            payload["max_tokens"] = max_tokens
+        data = _post(m.url + "/chat/completions", payload, timeout, m.key)
+        try:
+            return _text(data["choices"][0]["message"].get("content"))
+        except (KeyError, IndexError, TypeError) as exc:
+            raise RuntimeError("Antwort hat nicht das OpenAI-Format. Schnittstelle prüfen.") from exc
+
+    options = {"temperature": 0.1}
+    if max_tokens:
+        options["num_predict"] = max_tokens
+    data = _post(m.url + "/api/chat", {
+        "model": m.model, "stream": False, "options": options,
+        "messages": [{"role": "user", "content": prompt, "images": [b64]}],
+    }, timeout, m.key)
+    try:
+        return _text(data["message"]["content"])
+    except (KeyError, TypeError) as exc:
+        raise RuntimeError("Antwort hat nicht das Ollama-Format. Schnittstelle prüfen.") from exc
+
+
+def describe_image(path: Path, model_id: str | None = None) -> str:
+    path = Path(path)
+    s = _settings()
+    mime = IMAGE_MEDIA_TYPES.get(path.suffix.lower(), "image/png")
+    return _ask(get(model_id), path.read_bytes(), mime, s["prompt"], s["timeout"], s["max_tokens"])
+
+
+# ------------------------------------------------------------------ Verbindungstest
+_TEST_PROMPT = "Welche Farbe hat der Kreis auf diesem Bild? Antworte nur mit der Farbe, in einem Wort."
+_TEST_COLORS = ("rot", "red", "rouge", "rojo", "rosso")
+
+
+def test_image() -> bytes:
+    """Testbild: roter Kreis auf weißem Grund (96 × 96 PNG, ohne Bildbibliothek erzeugt)."""
+    size, r = 96, 34
+    rows = []
+    for y in range(size):
+        row = bytearray([0])
+        for x in range(size):
+            inside = (x - size / 2 + .5) ** 2 + (y - size / 2 + .5) ** 2 <= r * r
+            row += bytes((214, 40, 40) if inside else (255, 255, 255))
+        rows.append(bytes(row))
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    ihdr = struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(b"".join(rows))) + chunk(b"IEND", b"")
+
+
+def test(fields: dict, model_id: str | None = None) -> dict:
+    """Schickt das Testbild mit den angegebenen (auch ungespeicherten) Einstellungen.
+
+    Ergebnis ``level``: ``ok`` (Modell erkennt das Bild), ``warn`` (Antwort kommt, aber ohne
+    die richtige Farbe: oft ein reines Textmodell) oder ``error`` (mit Hinweis zur Behebung)."""
+    _check_editable()
+    if model_id == ENV_ID:
+        m = _env_model()
+    else:
+        current = next((x for x in _load_saved() if x.id == model_id), None) if model_id else None
+        m = _clean(fields, current)
+    s = _settings()
+    started = time.monotonic()
+    try:
+        answer = _ask(m, test_image(), "image/png", _TEST_PROMPT, min(s["timeout"], 120), s["max_tokens"] or 64)
+    except RuntimeError as exc:
+        return {"level": "error", "title": "Keine Verbindung", "detail": str(exc), "answer": None,
+                "seconds": round(time.monotonic() - started, 1), "api": m.resolved_api}
+    seconds = round(time.monotonic() - started, 1)
+    words = re.findall(r"\w+", answer.lower())
+    if any(w in _TEST_COLORS or w.startswith("rot") for w in words):
+        return {"level": "ok", "title": "Modell erkennt Bilder", "detail": "Adresse, Schlüssel und Modellname stimmen.",
+                "answer": answer[:200], "seconds": seconds, "api": m.resolved_api}
+    detail = ("Der Server antwortet, aber das Modell hat den roten Kreis nicht erkannt. "
+              "Vielleicht kann es keine Bilder lesen, dann ein Vision-Modell wählen.") if answer else \
+             "Der Server antwortet, aber die Antwort ist leer. VISION_MAX_TOKENS erhöhen oder ein anderes Modell wählen."
+    return {"level": "warn", "title": "Antwort ohne Bilderkennung", "detail": detail, "answer": answer[:200],
+            "seconds": seconds, "api": m.resolved_api}
+

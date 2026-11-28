@@ -82,7 +82,6 @@ async function init() {
   const exts = info.file_types.flatMap(t => t.extensions);
   $("#file").accept = exts.join(",");
   $("#accepted").textContent = info.file_types.map(t => t.label).join(", ") + `. Bis ${info.max_upload_mb || 200} MB pro Datei.`;
-  if (info.vision) $("#vision_info").textContent = `${info.vision.model} via ${info.vision.api === "ollama" ? "Ollama" : "OpenAI-API"}`;
 
   const savedTypes = store.get("types", ["pdf", "word", "powerpoint"]);
   $("#types").innerHTML = info.file_types.map(t => `
@@ -100,6 +99,7 @@ async function init() {
     $("#folder-path").disabled = $("#browse").disabled = true;
   }
 
+  await loadModels();
   const saved = store.get("options", {});
   for (const el of optionFields()) {
     if (saved[el.id] === undefined) continue;
@@ -108,6 +108,9 @@ async function init() {
   for (const el of optionFields()) el.addEventListener("change", saveOptions);
   $("#chunks").addEventListener("change", syncChunkField);
   syncChunkField();
+  if ($("#vision_model").selectedIndex < 0) $("#vision_model").selectedIndex = 0;  // gespeichertes Modell gelöscht
+  $("#describe_images").addEventListener("change", syncVisionField);
+  syncVisionField();
 
   setMode(store.get("mode", "upload"));
   const jobs = await loadHistory();
@@ -121,6 +124,7 @@ function saveOptions() {
   store.set("options", o);
 }
 function syncChunkField() { $("#chunk-size-field").hidden = !$("#chunks").checked; }
+function syncVisionField() { $("#vision-field").hidden = !$("#describe_images").checked; }
 function optionsForm(fd) {
   for (const el of optionFields()) fd.append(el.id, el.type === "checkbox" ? String(el.checked) : el.value);
   if ($("#password").value) fd.append("password", $("#password").value);
@@ -129,7 +133,10 @@ function optionsForm(fd) {
 // ------------------------------------------------------------------ Navigation
 $$("[data-nav]").forEach(b => b.addEventListener("click", e => { e.preventDefault(); navigate(b.dataset.nav); }));
 function navigate(view) {
-  $$(".nav-item").forEach(b => b.classList.toggle("active", b.dataset.nav === view));
+  $$(".nav-item").forEach(b => {
+    b.classList.toggle("active", b.dataset.nav === view);
+    if (b.dataset.nav === view) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  });
   $("#view-convert").hidden = view !== "convert";
   $("#view-history").hidden = view !== "history";
   if (view === "history") { $("#history-results").innerHTML = ""; loadHistory(); }
@@ -356,6 +363,7 @@ function trackJob(id) {
       pollTimer = setTimeout(poll, 700);
     } else {
       $("#progress").hidden = true;
+      window.pdf2mdNet?.burst();
       $("#results").append(renderJob(job));
       updateButton();
       if (mode === "folder") scheduleScan(0);
@@ -367,6 +375,7 @@ function trackJob(id) {
 
 function renderProgress(job) {
   const { pct, finished, todo, current } = job.progress;
+  window.pdf2mdNet?.progress(job.progress);
   $("#bar-total").style.width = `${pct}%`;
   $("#progress-pct").textContent = `${pct} %`;
   $("#progress-title").textContent = job.state === "queued" ? "In Warteschlange" : "Umwandlung läuft";
@@ -472,7 +481,7 @@ function renderJob(job) {
       <button class="icon-btn view" title="Ansehen" aria-label="Ansehen">${icon("eye")}</button>
       <a class="icon-btn" href="${base}/markdown?download=true" title="${esc(it.md_name)} herunterladen" aria-label="Markdown herunterladen">${icon("download")}</a>` : "";
     tr.innerHTML = `
-      <td><div class="file-cell">${typeBadge(it.type)}<div class="fn"><strong title="${esc(it.filename)}">${esc(it.name)}</strong><span>${it.status === "done" || isFolder ? "→ " + esc(it.target) : ""}</span></div></div></td>
+      <td><div class="file-cell">${typeBadge(it.type)}<div class="fn"><strong title="${esc(it.filename)}">${esc(it.name)}</strong><span>${it.status === "done" || isFolder ? "→\u00a0" + esc(it.target) : ""}</span></div></div></td>
       <td>${pill(it.status)}</td>
       <td class="details">${itemDetails(it)}</td>
       <td><div class="row-actions">${actions}</div></td>`;
@@ -528,7 +537,13 @@ async function openViewer(job, it) {
   $("#viewer-raw").textContent = "";
   $$("#viewer .seg")[0].click();
   viewer.showModal();
-  const [md, preview] = await Promise.all([api(`${base}/markdown`), api(`${base}/preview`)]);
+  let md, preview;
+  try {
+    [md, preview] = await Promise.all([api(`${base}/markdown`), api(`${base}/preview`)]);
+  } catch {
+    $("#viewer-preview").innerHTML = `<p class="err-text">Das Markdown ist nicht mehr da. Es wurde verschoben, umbenannt oder gelöscht. Neu umwandeln legt es wieder an.</p>`;
+    return;
+  }
   $("#viewer-raw").textContent = md;
   $("#viewer-preview").innerHTML = renderMarkdown(preview);
   $("#viewer-copy").onclick = async () => {
@@ -536,6 +551,199 @@ async function openViewer(job, it) {
     catch { toast("Kopieren nicht möglich"); }
   };
   $(".viewer-body").scrollTop = 0;
+}
+
+// ------------------------------------------------------------------ Vision-Modelle
+// Die Auswahl unter Optionen bestimmt, welches Modell eine Umwandlung nutzt (Option vision_model).
+const modelsDlg = $("#models-dlg");
+const API_LABEL = { openai: "OpenAI-kompatibel", ollama: "Ollama-API" };
+let models = { editable: false, default: null, models: [] };
+let currentModel = null;  // Modell im Formular, null = neues Modell
+let modelDirty = false;
+let clearKey = false;
+let probeTimer = null;
+
+async function loadModels() {
+  try { models = await api("api/vision/models"); } catch { models = { editable: false, default: null, models: [] }; }
+  const sel = $("#vision_model");
+  const keep = sel.value;
+  sel.innerHTML = models.models.map(m => `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join("");
+  if (keep && models.models.some(m => m.id === keep)) sel.value = keep;
+}
+
+$("#manage-models").onclick = () => openModels($("#vision_model").value);
+$("#models-close").onclick = () => { if (confirmDiscard()) modelsDlg.close(); };
+modelsDlg.addEventListener("cancel", e => { if (!confirmDiscard()) e.preventDefault(); });
+modelsDlg.addEventListener("close", () => clearInterval(probeTimer));
+$("#model-new").onclick = () => { if (confirmDiscard()) showModel(null); };
+$$("#model-form input, #model-form select").forEach(el => el.addEventListener("input", () => { modelDirty = true; markProbeStale(); setModelNote(); }));
+$("#model-form").onsubmit = e => { e.preventDefault(); $("#model-save").click(); };
+
+function confirmDiscard() { return !modelDirty || confirm("Ungespeicherte Änderungen verwerfen?"); }
+
+async function openModels(id) {
+  await loadModels();
+  showModel(models.models.find(m => m.id === id) || models.models[0] || null);
+  modelsDlg.showModal();
+}
+
+function renderModelList() {
+  const ul = $("#model-list");
+  ul.innerHTML = "";
+  for (const m of models.models) {
+    const li = document.createElement("li");
+    li.innerHTML = `<button type="button" aria-current="${Boolean(currentModel && currentModel.id === m.id)}">
+      <span class="m-name"><span>${esc(m.name)}</span>${m.key_set ? icon("key") : ""}</span>
+      <span class="m-host" title="${esc(m.url)}">${esc(m.host)}</span>
+      ${m.source === "env" ? `<span class="m-source">aus pdf2md.env</span>` : m.source === "builtin" ? `<span class="m-source">Voreinstellung</span>` : ""}</button>`;
+    $("button", li).onclick = () => { if (currentModel?.id !== m.id && confirmDiscard()) showModel(m); };
+    ul.append(li);
+  }
+  if (!currentModel && models.editable) {
+    ul.insertAdjacentHTML("beforeend", `<li><button type="button" aria-current="true">
+      <span class="m-name"><span>Neues Modell</span></span><span class="m-source">noch nicht gespeichert</span></button></li>`);
+  }
+  $("#model-new").hidden = !models.editable;
+}
+
+function showModel(m, keepProbe = false) {
+  currentModel = m;
+  modelDirty = false;
+  clearKey = false;
+  const readOnly = !models.editable || Boolean(m && !m.editable);
+  $("#m-name").value = m ? m.name : "";
+  $("#m-url").value = m ? m.url : "";
+  $("#m-model").value = m ? m.model : "";
+  $("#m-key").value = "";
+  $("#m-api").value = m ? m.api : "auto";
+  for (const id of ["m-name", "m-url", "m-model", "m-key", "m-api"]) $("#" + id).disabled = readOnly;
+  setModelNote();
+  renderKeyHint();
+  $("#model-delete").hidden = !m || readOnly;
+  $("#model-save").hidden = readOnly;
+  $("#model-test").disabled = !models.editable;
+  if (!keepProbe) resetProbe();
+  renderModelList();
+  if (!m && models.editable) setTimeout(() => $("#m-name").focus());
+}
+
+function setModelNote(text, isError = false) {
+  const note = $("#model-note");
+  if (!text) {
+    const m = currentModel;
+    if (!models.editable) text = "Modelle lassen sich nur an dem Rechner ändern und testen, auf dem pdf2md läuft.";
+    else if (m && m.source === "env") text = "Dieses Modell kommt aus der Datei pdf2md.env oder aus Umgebungsvariablen und lässt sich nur dort ändern. Testen geht hier.";
+    else if (m && m.source === "builtin") text = "Voreinstellung: ein Ollama auf diesem Rechner. Ein Modell auf einem Server legst du mit „Neues Modell“ an.";
+  }
+  note.hidden = !text;
+  note.textContent = text || "";
+  note.classList.toggle("err", isError);
+}
+
+function renderKeyHint() {
+  const hint = $("#m-key-hint");
+  const m = currentModel;
+  if (m && m.key_set && !clearKey) {
+    $("#m-key").placeholder = "Gespeichert, leer lassen zum Behalten";
+    if (m.editable && models.editable) {
+      hint.innerHTML = `Ein Schlüssel ist gespeichert. <button type="button" class="link" id="m-key-clear">Schlüssel entfernen</button>`;
+      $("#m-key-clear").onclick = () => { clearKey = true; modelDirty = true; renderKeyHint(); markProbeStale(); };
+    } else hint.textContent = "Ein Schlüssel ist gesetzt.";
+  } else {
+    $("#m-key").placeholder = "Nur wenn der Server einen verlangt";
+    hint.textContent = clearKey ? "Der Schlüssel wird beim Speichern entfernt." : "Bleibt auf diesem Rechner und wird nie wieder angezeigt.";
+  }
+}
+
+function modelForm() {
+  const fd = new FormData();
+  fd.append("name", $("#m-name").value.trim());
+  fd.append("url", $("#m-url").value.trim());
+  fd.append("model", $("#m-model").value.trim());
+  fd.append("api", $("#m-api").value);
+  if ($("#m-key").value) fd.append("key", $("#m-key").value);
+  if (clearKey) fd.append("clear_key", "true");
+  if (currentModel) fd.append("id", currentModel.id);
+  return fd;
+}
+
+$("#model-save").onclick = async () => {
+  const isNew = !currentModel;
+  try {
+    const saved = await api(isNew ? "api/vision/models" : `api/vision/models/${currentModel.id}`,
+                            { method: isNew ? "POST" : "PUT", body: modelForm() });
+    modelDirty = false;
+    await loadModels();
+    // Ein gerade angelegtes oder geändertes Modell wird auch für die nächste Umwandlung gewählt
+    $("#vision_model").value = saved.id;
+    saveOptions();
+    showModel(models.models.find(m => m.id === saved.id), !$("#probe").classList.contains("stale"));
+    toast(`${saved.name} gespeichert`);
+  } catch (err) { setModelNote(err.message, true); }
+};
+
+$("#model-delete").onclick = async () => {
+  const m = currentModel;
+  if (!m || !confirm(`Modell „${m.name}“ löschen?`)) return;
+  try {
+    await api(`api/vision/models/${m.id}`, { method: "DELETE" });
+    modelDirty = false;
+    await loadModels();
+    saveOptions();
+    showModel(models.models[0] || null);
+    toast(`${m.name} gelöscht`);
+  } catch (err) { setModelNote(err.message, true); }
+};
+
+$("#model-test").onclick = async () => {
+  const btn = $("#model-test");
+  let host = $("#m-url").value.trim();
+  try { host = new URL(host).host; } catch {}
+  const started = Date.now();
+  const tick = () => renderProbe({ level: "running", title: "Warte auf Antwort",
+    detail: `Das Testbild ist unterwegs zu ${host || "dem Server"}.`, seconds: Math.round((Date.now() - started) / 1000) });
+  tick();
+  clearInterval(probeTimer);
+  probeTimer = setInterval(tick, 1000);
+  btn.disabled = true;
+  setModelNote();
+  try {
+    renderProbe(await api("api/vision/test", { method: "POST", body: modelForm() }));
+  } catch (err) {
+    renderProbe({ level: "error", title: "Test nicht möglich", detail: err.message });
+  } finally {
+    clearInterval(probeTimer);
+    btn.disabled = !models.editable;
+  }
+};
+
+function renderProbe(r) {
+  const probe = $("#probe");
+  probe.dataset.level = r.level;
+  probe.classList.remove("stale");
+  const ic = { running: "loader", ok: "check", warn: "alert", error: "alert" }[r.level];
+  const meta = [];
+  if (r.seconds !== undefined && r.seconds !== null) meta.push(`${String(r.seconds).replace(".", ",")} s`);
+  if (r.api && r.level !== "running") meta.push(API_LABEL[r.api] || r.api);
+  $("#probe-text").innerHTML = `
+    <p class="probe-title">${ic ? icon(ic) : ""}${esc(r.title)}</p>
+    ${r.answer ? `<p class="probe-answer${r.answer.length > 28 ? " long" : ""}">„${esc(r.answer)}“</p>` : ""}
+    <p>${esc(r.detail)}</p>
+    ${meta.length ? `<p class="probe-meta">${meta.join(", ")}</p>` : ""}`;
+}
+
+function resetProbe() {
+  const probe = $("#probe");
+  probe.dataset.level = "idle";
+  probe.classList.remove("stale");
+  $("#probe-text").innerHTML = `<p class="probe-title">Verbindung testen</p>
+    <p>Schickt dieses Bild an das Modell und fragt nach der Farbe des Kreises. Die Antwort zeigt,
+    ob Adresse, Schlüssel und Modellname stimmen und ob das Modell Bilder lesen kann.</p>`;
+}
+
+function markProbeStale() {
+  const probe = $("#probe");
+  if (["ok", "warn", "error"].includes(probe.dataset.level)) probe.classList.add("stale");
 }
 
 // ------------------------------------------------------------------ Verlauf

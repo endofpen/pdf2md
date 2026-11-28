@@ -6,3 +6,4 @@ output/
 build/
 dist/
 dokumente/
+pdf2md.env

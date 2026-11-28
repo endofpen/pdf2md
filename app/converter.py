@@ -62,10 +62,12 @@ def _clean(md: str) -> str:
 
 
 def convert_file(src: Path, md_path: Path, opts: Options, progress=None, cancelled=None, display_name: str | None = None,
-                 describe: Callable[[Path], str] = vision.describe_image) -> Result:
+                 describe: Callable[[Path], str] | None = None) -> Result:
     """Wandelt ``src`` um und schreibt das Ergebnis nach ``md_path`` (+ Bilder/Abschnitte daneben).
 
-    ``describe`` beschreibt ein Bild (Standard: lokales Vision-Modell, nur bei ``opts.describe_images``)."""
+    ``describe`` beschreibt ein Bild (nur bei ``opts.describe_images``); Standard ist das Vision-Modell
+    ``opts.vision_model``."""
+    describe = describe or (lambda path: vision.describe_image(path, opts.vision_model or None))
     progress = progress or (lambda done, total: None)
     cancelled = cancelled or (lambda: False)
     display_name = display_name or src.name

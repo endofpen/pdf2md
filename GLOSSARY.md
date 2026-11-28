@@ -28,5 +28,13 @@ Benutzers, der nur zufällig auf `_images` endet, ist keiner und wird ganz norma
 **Optionen** (`app/options.py`): Einstellungen einer Umwandlung mit Standardwert und Prüfung an einer
 Stelle. Das Passwort ist geheim und erscheint nie in Verlauf, Oberfläche oder Fehlerbericht.
 
+**Modell** (für die Bildbeschreibung, `app/vision.py`): Eine Zugangs-Konfiguration aus Name, Adresse,
+Modellname, API-Schlüssel und Schnittstelle (`openai` oder `ollama`). Modelle legt man in der
+Oberfläche an oder trägt eines in `pdf2md.env` ein. Jede Umwandlung merkt sich in der Option
+`vision_model`, welches Modell sie nutzt.
+
+**Verbindungstest**: Schickt ein Testbild (roter Kreis) an ein Modell und prüft, ob die Antwort die
+Farbe nennt. So zeigt er Verbindungsfehler und auch reine Textmodelle, die keine Bilder lesen.
+
 **Fehlerbericht**: Markdown mit Umgebung, Optionen, Fehlermeldungen und Tracebacks zum Anhängen an
 ein Issue. Er enthält keine Dokumentinhalte und keine Passwörter.

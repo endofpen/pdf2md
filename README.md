@@ -20,7 +20,8 @@ eigenen Dokumenten anzureichern. Läuft **komplett offline**.
 - **Seitenmarkierungen** `<!-- Seite 12 -->` / `<!-- Folie 3 -->` – Antworten im Original nachprüfen
 - **Abschnitte für RAG** (`bericht.chunks.jsonl`): an Überschriften geteilt, mit Überschriften-Pfad und Seiten
 - **Tabellen** als Markdown oder HTML (besser bei komplexen Tabellen)
-- **Bildbeschreibungen per lokalem Vision-Modell** (optional): z.B. `qwen2.5vl` beschreibt jedes Bild als Text
+- **Bildbeschreibungen per Vision-Modell** (optional): lokal mit Ollama oder auf einem eigenen Server
+  (vLLM, NVIDIA NIM, LiteLLM, Firmen-Gateway …) mit URL, Modellname und API-Schlüssel
 - **Passwortgeschützte PDFs**: Passwort angeben oder nachträglich eingeben und erneut versuchen
 - **Fortschritt pro Seite**, Abbrechen, **Verlauf** der letzten Umwandlungen (bleibt nach Neustart erhalten)
 - **Fehlerbericht zum Weitergeben:** Bei Fehlern lädt „Fehlerbericht“ eine Markdown-Datei mit Umgebung,
@@ -33,9 +34,10 @@ eigenen Dokumenten anzureichern. Läuft **komplett offline**.
 
 ### Ohne Internet (Offline-Paket) – empfohlen
 
-Unter **Releases** gibt es fertige Pakete für Windows, Linux und macOS mit portablem Python und
-allen Abhängigkeiten. Herunterladen, auf den Offline-Rechner kopieren, entpacken,
-`start.bat` bzw. `./start.sh` starten – kein Internet, keine Installation, kein Python nötig.
+Unter **Releases** gibt es ein fertiges Paket für Windows mit portablem Python und allen
+Abhängigkeiten. Herunterladen, auf den Offline-Rechner kopieren, entpacken, `start.bat`
+doppelklicken – kein Internet, keine Installation, kein Python nötig. Pakete für Linux, macOS
+und Docker lassen sich mit `scripts/build_offline.py` selbst bauen.
 Details: **[OFFLINE.md](OFFLINE.md)**.
 
 ### Aus dem Quellcode (Python 3.10+ und Internet beim ersten Start)
@@ -56,7 +58,7 @@ docker compose up -d
 ```
 
 Im Ordner-Modus der Oberfläche `/dokumente` wählen – die Markdown-Dateien erscheinen direkt neben
-deinen Originalen. Offline-Images für Intel/AMD **und** Apple Silicon/ARM gibt es unter Releases.
+deinen Originalen. Ein Offline-Image baut `python scripts/build_offline.py --only-docker`.
 
 ### Kommandozeile
 
@@ -112,19 +114,53 @@ Eine Zeile in `bericht.chunks.jsonl`:
 {"id": "bericht.pdf#4", "source": "bericht.pdf", "chunk": 4, "headings": ["Finanzen", "Umsatz"], "page_start": 5, "page_end": 6, "text": "## Umsatz\n\n…"}
 ```
 
-## Bildbeschreibung mit lokalem Vision-Modell
+## Bildbeschreibung mit einem Vision-Modell
 
-1. Ollama installieren und ein Vision-Modell laden: `ollama pull qwen2.5vl:7b`
-2. In der Web-App „Bilder per lokalem Vision-Modell beschreiben“ anhaken.
+In der Web-App unter Optionen „Bilder beschreiben“ anhaken und darunter das Modell wählen. Unter
+jedem Bild landet dann ein Block `> **Bildbeschreibung:** …`.
 
-Unter jedem Bild landet dann ein Block `> **Bildbeschreibung:** …`. Andere Server (LM Studio,
-llama.cpp, vLLM) über die OpenAI-kompatible API:
+**Modell auf einem Server (Firma, Rechenzentrum, Cloud).** Fast alle Server sprechen die
+OpenAI-kompatible API: vLLM, NVIDIA NIM, LiteLLM, Open WebUI, LM Studio, llama.cpp und die meisten
+Firmen-Gateways. Gebraucht werden dieselben Angaben wie z. B. für OpenCode: Adresse (Basis-URL,
+meist auf `/v1` endend), Modellname und ggf. API-Schlüssel.
 
-```bash
-VISION_API=openai VISION_URL=http://localhost:1234/v1 VISION_MODEL=qwen2.5-vl-7b ./start.sh
+Unter **Optionen → Modelle verwalten** lassen sich beliebig viele Modelle anlegen.
+**Verbindung testen** schickt ein Testbild (roter Kreis) an das Modell und zeigt dessen Antwort. So
+sieht man sofort, ob Adresse, Schlüssel und Modellname stimmen und ob das Modell überhaupt Bilder
+lesen kann; ein reines Textmodell fällt dabei auf. Getestet werden die Eingaben auch vor dem Speichern.
+
+- Gespeichert wird in `vision-models.json` im Einstellungsordner (Windows `%APPDATA%\pdf2md`,
+  macOS `~/Library/Application Support/pdf2md`, Linux `~/.config/pdf2md`, änderbar mit `CONFIG_DIR`).
+  Der Ordner liegt außerhalb des Programms, ein neues Offline-Paket übernimmt die Modelle also.
+- Der API-Schlüssel wird als `Authorization: Bearer …` gesendet und nie wieder angezeigt, auch nicht
+  im Protokoll oder Fehlerbericht. Wer die Adresse eines Modells ändert, muss den Schlüssel neu
+  eingeben, damit er nie unbemerkt an einen anderen Server geht.
+- Anlegen, ändern und testen geht nur, wenn pdf2md lokal läuft (`HOST=127.0.0.1`). Im
+  Netzwerk-Betrieb sind die Modelle nur auswählbar; `VISION_SETTINGS=on` hebt das auf.
+- Denk-Abschnitte von Reasoning-Modellen (`<think>…</think>`) werden aus der Antwort entfernt.
+- Kommandozeile: `python -m app.cli bericht.pdf --describe-images --vision-model "Nemotron Firma"`.
+
+Alternativ lässt sich ein Modell fest in **`pdf2md.env`** neben `start.bat`/`start.sh` eintragen
+(Vorlage: [`pdf2md.env.example`](pdf2md.env.example)), etwa für Docker oder eine zentrale Vorgabe.
+Es erscheint dann als erstes Modell in der Liste:
+
+```ini
+VISION_URL=https://llm.example.com/v1
+VISION_MODEL=nemotron-vlm
+VISION_API_KEY=dein-schluessel
 ```
 
-## Konfiguration (Umgebungsvariablen)
+**Lokal mit Ollama** (Standard, wenn nichts eingetragen ist): Ollama installieren, ein
+Vision-Modell laden (`ollama pull qwen2.5vl:7b`), fertig.
+
+Achtung: Mit einem Server-Modell verlassen die Bilder den Rechner. Für vertrauliche Dokumente
+nur Server im eigenen Netz verwenden.
+
+## Konfiguration
+
+Alle Einstellungen gehen als Umgebungsvariable oder als Zeile `NAME=Wert` in der Datei
+`pdf2md.env` neben `start.bat`/`start.sh`. Umgebungsvariablen haben Vorrang; eine andere Datei
+lässt sich mit `PDF2MD_ENV=/pfad/zur/datei` angeben.
 
 | Variable | Standard | Bedeutung |
 |---|---|---|
@@ -138,10 +174,15 @@ VISION_API=openai VISION_URL=http://localhost:1234/v1 VISION_MODEL=qwen2.5-vl-7b
 | `JOB_TTL_MINUTES` | `10080` (7 Tage) | Verlauf/Upload-Ergebnisse werden danach gelöscht |
 | `DATA_DIR` | Temp-Ordner | Ablage für Verlauf, Upload-Ergebnisse und Protokoll (`logs/pdf2md.log`) |
 | `NO_BROWSER` | – | Beliebiger Wert: Browser nicht automatisch öffnen |
-| `VISION_API` | `ollama` | `ollama` oder `openai` |
-| `VISION_URL` | `http://localhost:11434` | Adresse des Vision-Servers |
+| `VISION_URL` | `http://localhost:11434` | Basis-URL des Vision-Servers, bei OpenAI-kompatiblen Servern meist `…/v1` |
 | `VISION_MODEL` | `qwen2.5vl:7b` | Modellname |
+| `VISION_API_KEY` | – | API-Schlüssel, falls der Server einen verlangt |
+| `VISION_API` | automatisch | `openai` oder `ollama`. Ohne Angabe: `openai`, wenn ein Schlüssel gesetzt ist oder die URL auf `/v1` endet |
+| `VISION_TIMEOUT` | `180` | Sekunden pro Bild |
+| `VISION_MAX_TOKENS` | – | Obergrenze der Antwortlänge (manche Gateways verlangen sie) |
 | `VISION_PROMPT` | (deutscher Standardprompt) | Eigener Prompt für Bildbeschreibungen |
+| `VISION_SETTINGS` | – | `on`: Modelle auch im Netzwerk-Betrieb in der Oberfläche ändern und testen |
+| `CONFIG_DIR` | Einstellungsordner des Systems | Ablage der in der Oberfläche angelegten Modelle |
 
 **Sicherheit:** Der Ordner-Modus kann Dateien auf dem Rechner lesen und schreiben. Er ist deshalb
 nur aktiv, wenn die App lokal läuft (`127.0.0.1`) oder `FOLDER_ROOTS` gesetzt ist. Damit fremde

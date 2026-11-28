@@ -9,15 +9,9 @@ braucht normalerweise Internet – dafür gibt es fertige Offline-Pakete.
 Enthält ein portables Python und alle Abhängigkeiten. Auf dem Zielrechner muss **nichts**
 installiert sein – auch kein Python.
 
-1. Auf einem Rechner **mit** Internet das passende Paket herunterladen:
-   **GitHub → Releases** (rechte Seite der Repo-Startseite)
-
-   | Datei | System |
-   |---|---|
-   | `pdf2md-offline-windows-x64.zip` | Windows 10/11, 64 Bit |
-   | `pdf2md-offline-linux-x64.tar.gz` | Linux x86_64 |
-   | `pdf2md-offline-linux-arm64.tar.gz` | Linux ARM64 (z.B. Raspberry Pi 5, Server) |
-   | `pdf2md-offline-macos-arm64.tar.gz` | macOS mit Apple Silicon |
+1. Auf einem Rechner **mit** Internet das Paket herunterladen:
+   **GitHub → Releases** (rechte Seite der Repo-Startseite) → `pdf2md-offline-windows-x64.zip`
+   (Windows 10/11, 64 Bit). Pakete für Linux und macOS lassen sich selbst bauen (siehe unten).
 
 2. Datei auf den Offline-Rechner kopieren (USB-Stick, Netzlaufwerk …).
 3. Entpacken und starten:
@@ -40,12 +34,10 @@ pdf2md\python\python.exe pdf2md\tests\smoke_test.py       # Windows
 
 ## Variante B: Docker-Image
 
-Passend zur Architektur des Offline-Rechners aus den Releases laden:
-
-| Datei | Für |
-|---|---|
-| `pdf2md-docker-image-amd64.tar.gz` | Intel/AMD (die meisten PCs und Server) |
-| `pdf2md-docker-image-arm64.tar.gz` | Apple Silicon (M1–M4), ARM-Server, Raspberry Pi |
+Auf einem Rechner mit Internet und Docker selbst bauen (siehe unten,
+`python scripts/build_offline.py --only-docker`). Das Image passt zur Architektur dieses Rechners:
+`pdf2md-docker-image-amd64.tar.gz` für Intel/AMD, `pdf2md-docker-image-arm64.tar.gz` für
+Apple Silicon und ARM-Server.
 
 Auf dem Offline-Rechner:
 
@@ -75,7 +67,8 @@ Ergebnis liegt in `dist/`.
 
 ## Bildbeschreibung offline
 
-Die optionale Bildbeschreibung nutzt ein lokales Vision-Modell (Ollama, LM Studio …), das
-ebenfalls offline läuft. Das Modell muss vorher einmal auf den Offline-Rechner gebracht werden,
+Die optionale Bildbeschreibung nutzt ein Vision-Modell im eigenen Netz, z. B. einen Firmen-Server
+(URL, Modellname und API-Schlüssel in `pdf2md.env` eintragen, siehe README) oder ein lokales
+Ollama, das ebenfalls offline läuft. Das Modell muss vorher einmal auf den Offline-Rechner gebracht werden,
 z.B. bei Ollama durch Kopieren des Modellordners (`~/.ollama/models` bzw.
 `%USERPROFILE%\.ollama\models`) von einem Rechner, auf dem `ollama pull qwen2.5vl:7b` lief.

@@ -18,9 +18,11 @@ from .converter import PasswordRequired, convert_file
 from .formats import FILE_TYPES
 from .options import Options
 from .plan import find_files, plan
+from .settings import load_env_file
 
 
 def main() -> int:
+    load_env_file()
     ap = argparse.ArgumentParser(description="PDF/Office/HTML/E-Mail -> Markdown (für lokale LLMs)")
     ap.add_argument("inputs", nargs="+", type=Path, help="Dateien oder Ordner")
     ap.add_argument("-o", "--output", type=Path, help="Zielordner. Ohne Angabe: Markdown neben die Originaldatei")
@@ -38,7 +40,9 @@ def main() -> int:
     ap.add_argument("--chunks", action="store_true", help="Abschnitte für RAG als .chunks.jsonl erzeugen")
     ap.add_argument("--chunk-size", type=int, default=2000, help="max. Zeichen pro Abschnitt (Standard 2000)")
     ap.add_argument("--strip-header-footer", action="store_true", help="Kopf-/Fußzeilen entfernen (PDF)")
-    ap.add_argument("--describe-images", action="store_true", help="Bilder per lokalem Vision-Modell beschreiben")
+    ap.add_argument("--describe-images", action="store_true", help="Bilder per Vision-Modell beschreiben")
+    ap.add_argument("--vision-model", default="", metavar="NAME",
+                    help="Name eines in der Oberfläche gespeicherten Modells (Standard: das erste bzw. aus pdf2md.env)")
     ap.add_argument("--password", help="Passwort für verschlüsselte PDFs")
     args = ap.parse_args()
 
@@ -67,6 +71,7 @@ def main() -> int:
             chunk_size=args.chunk_size,
             strip_header_footer=args.strip_header_footer,
             describe_images=args.describe_images,
+            vision_model=args.vision_model,
             password=args.password,
         )
     except ValueError as exc:

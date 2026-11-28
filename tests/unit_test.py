@@ -1,4 +1,5 @@
-"""Schnelle Tests ohne echte Umwandlung: Job-Ablauf, Umwandlungsplan, Ergebnisdateien, Optionen.
+"""Schnelle Tests ohne echte Umwandlung: Job-Ablauf, Umwandlungsplan, Ergebnisdateien, Optionen,
+Bildbeschreibung (gegen einen Test-Server) und Einstellungsdatei.
 
     python tests/unit_test.py
 """
@@ -193,13 +194,198 @@ def job_checks(tmp: Path) -> None:
           and reloaded.get("../etc") is None)
 
 
+# ------------------------------------------------------------ Bildbeschreibung
+class _FakeVisionServer:
+    """Kleiner HTTP-Server im Test, der wie ein OpenAI-kompatibler bzw. Ollama-Server antwortet."""
+
+    def __init__(self, key: str | None = None):
+        import http.server
+        import json
+        import threading
+
+        self.requests: list[tuple[str, dict, dict]] = []
+        outer = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                outer.requests.append((self.path, dict(self.headers), body))
+                if key and self.headers.get("Authorization") != f"Bearer {key}":
+                    self.send_response(401)
+                    self.end_headers()
+                    self.wfile.write(b'{"error": "unauthorized"}')
+                    return
+                if self.path.endswith("/chat/completions"):
+                    out = {"choices": [{"message": {"content": "<think>Hmm, ein Bild.</think>\nEin rotes Quadrat."}}]}
+                else:
+                    out = {"message": {"content": "Ein blaues Quadrat."}}
+                data = json.dumps(out).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        self.server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+
+
+def _with_env(env: dict, fn):
+    keys = [k for k in os.environ if k.startswith("VISION_")]
+    saved = {k: os.environ.pop(k) for k in keys}
+    os.environ.update(env)
+    try:
+        return fn()
+    finally:
+        for k in env:
+            os.environ.pop(k, None)
+        os.environ.update(saved)
+
+
+def vision_checks(tmp: Path) -> None:
+    from app import vision
+
+    img = tmp / "bild.jpg"
+    img.write_bytes(b"\xff\xd8\xff")
+    srv = _FakeVisionServer(key="geheim-123")
+    try:
+        env = {"VISION_URL": srv.url + "/v1/", "VISION_MODEL": "nemotron-vlm", "VISION_API_KEY": "geheim-123"}
+        text = _with_env(env, lambda: vision.describe_image(img))
+        path, headers, body = srv.requests[-1]
+        check("Vision: OpenAI-kompatibel mit URL, Modell und API-Schlüssel",
+              text == "Ein rotes Quadrat." and path == "/v1/chat/completions" and body["model"] == "nemotron-vlm"
+              and headers.get("Authorization") == "Bearer geheim-123"
+              and body["messages"][0]["content"][1]["image_url"]["url"].startswith("data:image/jpeg;base64,"))
+        cfg = _with_env(env, lambda: vision.get().public())
+        check("Vision: API-Schlüssel nie in der Oberfläche", cfg["key_set"] and "geheim-123" not in str(cfg)
+              and cfg["resolved_api"] == "openai" and not cfg["editable"])
+        wrong = {**env, "VISION_API_KEY": "falsch"}
+        try:
+            _with_env(wrong, lambda: vision.describe_image(img))
+            msg = ""
+        except RuntimeError as exc:
+            msg = str(exc)
+        check("Vision: falscher Schlüssel gibt verständliche Meldung ohne Schlüssel",
+              "API-Schlüssel prüfen" in msg and "falsch" not in msg)
+        no_key = _with_env({"VISION_URL": srv.url}, lambda: vision.get())
+        check("Vision: ohne Schlüssel und /v1 bleibt Ollama Standard", no_key.resolved_api == "ollama")
+    finally:
+        srv.close()
+
+    model_store_checks(tmp, img)
+    srv = _FakeVisionServer()
+    try:
+        text = _with_env({"VISION_URL": srv.url, "VISION_MODEL": "qwen2.5vl:7b"}, lambda: vision.describe_image(img))
+        check("Vision: Ollama-API", text == "Ein blaues Quadrat." and srv.requests[-1][0] == "/api/chat"
+              and "Authorization" not in srv.requests[-1][1])
+    finally:
+        srv.close()
+
+
+def model_store_checks(tmp: Path, img: Path) -> None:
+    """In der Oberfläche gespeicherte Modelle: anlegen, ändern, Schlüssel schützen, testen, löschen."""
+    from app import vision
+
+    outer_config = os.environ.get("CONFIG_DIR")
+    os.environ["CONFIG_DIR"] = str(tmp / "config")
+    openai_srv, ollama_srv = _FakeVisionServer(key="firma-key"), _FakeVisionServer()
+    try:
+        def run():
+            firma = vision.save({"name": "Nemotron Firma", "url": openai_srv.url + "/v1/chat/completions",
+                                 "model": "nemotron-vlm", "key": "firma-key"})
+            local = vision.save({"name": "Ollama", "url": ollama_srv.url, "model": "qwen2.5vl:7b"})
+            store = tmp / "config" / "vision-models.json"
+            check("Modelle: gespeichert, Standard ist das erste, URL ohne /chat/completions",
+                  [m.name for m in vision.models()][:2] == ["Nemotron Firma", "Ollama"]
+                  and vision.default_id() == firma.id and firma.url == openai_srv.url + "/v1"
+                  and (os.name == "nt" or store.stat().st_mode & 0o077 == 0))
+            check("Modelle: Schlüssel nie in der Liste", "firma-key" not in str([m.public() for m in vision.models()]))
+
+            vision.describe_image(img, firma.id)
+            vision.describe_image(img, local.id)
+            check("Modelle: Bildbeschreibung mit dem gewählten Modell",
+                  openai_srv.requests[-1][1].get("Authorization") == "Bearer firma-key"
+                  and ollama_srv.requests[-1][0] == "/api/chat")
+
+            renamed = vision.save({"name": "Nemotron", "url": firma.url, "model": "nemotron-vlm", "key": ""}, firma.id)
+            check("Modelle: leeres Schlüsselfeld behält den Schlüssel", vision.get(firma.id).key == "firma-key"
+                  and renamed.name == "Nemotron")
+            check("Modelle: neue Adresse verlangt den Schlüssel erneut",
+                  raises(vision.VisionError, lambda: vision.save({"url": "https://evil.example/v1", "model": "x"}, firma.id))
+                  and vision.get(firma.id).url == firma.url)
+            check("Modelle: ungültige Eingaben abgelehnt",
+                  raises(vision.VisionError, lambda: vision.save({"url": "ftp://x", "model": "m"}))
+                  and raises(vision.VisionError, lambda: vision.save({"url": "http://x/v1", "model": ""}))
+                  and raises(vision.VisionError, lambda: vision.get("gibt-es-nicht")))
+
+            ok = vision.test({"url": firma.url, "model": "nemotron-vlm"}, firma.id)
+            warn = vision.test({"url": ollama_srv.url, "model": "qwen2.5vl:7b"}, local.id)
+            bad = vision.test({"url": openai_srv.url + "/v1", "model": "nemotron-vlm", "key": "falsch"})
+            check("Verbindungstest: erkennt Bild, reines Textmodell, falschen Schlüssel",
+                  ok["level"] == "ok" and ok["answer"] == "Ein rotes Quadrat."
+                  and warn["level"] == "warn" and bad["level"] == "error" and "API-Schlüssel" in bad["detail"]
+                  and "falsch" not in bad["detail"])
+            check("Verbindungstest: Testbild ist ein PNG", vision.test_image().startswith(b"\x89PNG"))
+
+            cleared = vision.save({"url": firma.url, "model": "nemotron-vlm", "clear_key": "true"}, firma.id)
+            check("Modelle: Schlüssel entfernen", not cleared.public()["key_set"])
+
+            os.environ["HOST"] = "0.0.0.0"
+            check("Modelle: im Netzwerk-Betrieb nicht änderbar",
+                  not vision.editable() and raises(PermissionError, lambda: vision.save({"url": "http://a/v1", "model": "m"}))
+                  and raises(PermissionError, lambda: vision.test({"url": "http://a/v1", "model": "m"})))
+            del os.environ["HOST"]
+
+            vision.delete(local.id)
+            check("Modelle: löschen", [m.id for m in vision.models()] == [firma.id, vision.ENV_ID]
+                  and raises(vision.VisionError, lambda: vision.delete(vision.ENV_ID)))
+
+        _with_env({}, run)
+    finally:
+        openai_srv.close()
+        ollama_srv.close()
+        os.environ.pop("HOST", None)
+        os.environ["CONFIG_DIR"] = outer_config or ""
+
+
+def settings_checks(tmp: Path) -> None:
+    from app.settings import load_env_file
+
+    f = tmp / "pdf2md.env"
+    f.write_text("\ufeff# Kommentar\nPDF2MD_TEST_URL = https://llm.example.com/v1  # Firmen-Gateway\n"
+                 "PDF2MD_TEST_KEY=\"ab#c d\"\nexport PDF2MD_TEST_EXPORT=1\nPDF2MD_TEST_SET=aus-datei\nkaputte zeile\n",
+                 encoding="utf-8")
+    os.environ["PDF2MD_TEST_SET"] = "aus-umgebung"
+    try:
+        loaded = load_env_file(f)
+        check("Einstellungsdatei: Werte, Kommentare, Anführungszeichen",
+              os.environ["PDF2MD_TEST_URL"] == "https://llm.example.com/v1" and os.environ["PDF2MD_TEST_KEY"] == "ab#c d"
+              and os.environ["PDF2MD_TEST_EXPORT"] == "1")
+        check("Einstellungsdatei: Umgebungsvariablen haben Vorrang",
+              os.environ["PDF2MD_TEST_SET"] == "aus-umgebung" and "PDF2MD_TEST_SET" not in loaded)
+        check("Einstellungsdatei: fehlende Datei ist kein Fehler", load_env_file(tmp / "gibt-es-nicht.env") == [])
+    finally:
+        for k in [k for k in os.environ if k.startswith("PDF2MD_TEST_")]:
+            del os.environ[k]
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
+        os.environ["CONFIG_DIR"] = str(tmp / "config-leer")  # nie die echten Modelle des Benutzers lesen
         options_checks()
         outputs_checks(tmp)
         plan_checks(tmp)
         job_checks(tmp)
+        vision_checks(tmp)
+        settings_checks(tmp)
     if not all(results.values()):
         sys.exit(1)
     print(f"Alle {len(results)} Checks bestanden.")

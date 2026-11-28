@@ -90,6 +90,7 @@ def security_checks(tmp: Path) -> None:
 
     import os
     os.environ.setdefault("DATA_DIR", str(tmp / "data"))
+    os.environ.setdefault("CONFIG_DIR", str(tmp / "config"))
     from app.main import app
     check("App: fremder Host und fremde Seite blockiert",
           _asgi_status(app, "GET", "/api/info", {"host": "rebind.attacker.tld:8000"}) == 403
