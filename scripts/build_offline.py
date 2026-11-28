@@ -5,10 +5,12 @@ Auf einem Rechner MIT Internet ausführen (Python 3.10+, beliebiges Betriebssyst
 
     python scripts/build_offline.py                    # alle Plattformen
     python scripts/build_offline.py windows-x64        # nur Windows
+    python scripts/build_offline.py windows-x64 --installer   # Windows + Installationsprogramm (nur unter Windows)
     python scripts/build_offline.py linux-x64 --docker # Linux + Docker-Image
 
 Ergebnis in ./dist/:
-    pdf2md-offline-windows-x64.zip      entpacken, start.bat doppelklicken
+    pdf2md-setup-windows-x64.exe        Installationsprogramm (nur mit --installer, braucht Inno Setup 6)
+    pdf2md-offline-windows-x64.zip      entpacken, pdf2md.exe (bzw. start.bat) doppelklicken
     pdf2md-offline-linux-x64.tar.gz     entpacken, ./start.sh
     pdf2md-offline-linux-arm64.tar.gz
     pdf2md-offline-macos-arm64.tar.gz
@@ -16,6 +18,10 @@ Ergebnis in ./dist/:
 
 Jedes Paket enthält ein portables Python (python-build-standalone) und alle
 Abhängigkeiten inkl. OCR-Modelle. Auf dem Zielrechner muss nichts installiert sein.
+
+Das Windows-Paket enthält zusätzlich pdf2md.exe (startet ohne Konsolenfenster, mit Symbol im
+Infobereich). Sie wird mit dem C#-Compiler gebaut, der jedem Windows beiliegt; auf anderen
+Systemen fehlt sie im Paket, start.bat funktioniert trotzdem.
 """
 
 from __future__ import annotations
@@ -82,6 +88,8 @@ TARGETS = {
 
 # Dateien des Projekts, die ins Paket kommen
 PROJECT_FILES = ["app", "tests", "start.sh", "start.bat", "requirements.txt", "README.md", "GLOSSARY.md", "LICENSE", "OFFLINE.md", "pdf2md.env.example"]
+WINDOWS = ROOT / "packaging" / "windows"
+ISCC = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Inno Setup 6" / "ISCC.exe"
 
 
 
@@ -134,6 +142,12 @@ def build_target(name: str) -> Path:
     for p in cfg["platforms"]:
         cmd += ["--platform", p]
     run(cmd)
+    if name.startswith("windows"):
+        # Symbol im Infobereich (app/tray.py); --no-deps, weil die Abhängigkeiten von pystray je
+        # nach Build-Rechner (macOS: pyobjc) sonst für die falsche Plattform aufgelöst würden
+        run([*cmd[:6], "--no-deps", "--only-binary=:all:", "--disable-pip-version-check", "--upgrade",
+             "--python-version", PY_VERSION, "--implementation", "cp", "--platform", cfg["platforms"][0],
+             "pystray>=0.19", "six"])
     # pip legt bei --target ein bin/-Verzeichnis mit Skripten für den Build-Rechner an
     shutil.rmtree(site / "bin", ignore_errors=True)
 
@@ -144,6 +158,10 @@ def build_target(name: str) -> Path:
             shutil.copytree(src, stage / item, ignore=ignore_junk)
         elif src.exists():
             shutil.copy2(src, stage / item)
+
+    if name.startswith("windows"):
+        shutil.copy2(WINDOWS / "pdf2md.ico", stage / "pdf2md.ico")
+        build_launcher(stage / "pdf2md.exe")
 
     # 4) Archiv
     DIST.mkdir(exist_ok=True)
@@ -157,6 +175,44 @@ def build_target(name: str) -> Path:
         out = Path(str(base) + ".tar.gz")
         with tarfile.open(out, "w:gz", compresslevel=6) as tf:
             tf.add(stage, arcname="pdf2md")
+    print(f"  ✓ {out.relative_to(ROOT)} ({out.stat().st_size / 1e6:.0f} MB)")
+    return out
+
+
+def _csc() -> Path | None:
+    """C#-Compiler des .NET Framework 4 (liegt jedem Windows bei)."""
+    found = shutil.which("csc")
+    if found:
+        return Path(found)
+    windir = Path(os.environ.get("WINDIR", r"C:\Windows"))
+    for fw in ("Framework64", "Framework"):
+        csc = windir / "Microsoft.NET" / fw / "v4.0.30319" / "csc.exe"
+        if csc.is_file():
+            return csc
+    return None
+
+
+def build_launcher(out: Path) -> None:
+    csc = _csc()
+    if csc is None:
+        print("  ! kein C#-Compiler (nur unter Windows): pdf2md.exe fehlt im Paket, start.bat geht weiterhin")
+        return
+    run([str(csc), "/nologo", "/target:winexe", "/optimize+", f"/win32icon:{WINDOWS / 'pdf2md.ico'}",
+         "/r:System.Windows.Forms.dll", f"/out:{out}", str(WINDOWS / "launcher.cs")])
+
+
+def build_installer(stage: Path) -> Path:
+    print("\n== Installationsprogramm ==")
+    if not ISCC.is_file():
+        raise SystemExit(f"Inno Setup 6 nicht gefunden ({ISCC}). Installieren: https://jrsoftware.org/isdl.php")
+    if not (stage / "pdf2md.exe").is_file():
+        raise SystemExit("pdf2md.exe fehlt im Paket; das Installationsprogramm lässt sich nur unter Windows bauen.")
+    sys.path.insert(0, str(ROOT))
+    from app import __version__
+
+    run([str(ISCC), "/Q", f"/DSourceDir={stage}", f"/DOutDir={DIST}", f"/DAppVersion={__version__}",
+         str(WINDOWS / "pdf2md.iss")])
+    out = DIST / "pdf2md-setup-windows-x64.exe"
     print(f"  ✓ {out.relative_to(ROOT)} ({out.stat().st_size / 1e6:.0f} MB)")
     return out
 
@@ -185,15 +241,21 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("targets", nargs="*", help=f"{', '.join(TARGETS)} (Standard: alle)")
     ap.add_argument("--docker", action="store_true", help="zusätzlich Docker-Image als .tar.gz exportieren")
+    ap.add_argument("--installer", action="store_true",
+                    help="zusätzlich das Windows-Installationsprogramm bauen (nur unter Windows, braucht Inno Setup 6)")
     ap.add_argument("--only-docker", action="store_true", help="nur das Docker-Image bauen und exportieren")
     args = ap.parse_args()
     unknown = set(args.targets) - set(TARGETS)
     if unknown:
         ap.error(f"Unbekannte Plattform(en): {', '.join(sorted(unknown))}")
     os.chdir(ROOT)
+    if args.installer and "windows-x64" not in (args.targets or TARGETS):
+        ap.error("--installer gehört zu windows-x64")
     if not args.only_docker:
         for t in args.targets or TARGETS:
             build_target(t)
+        if args.installer:
+            build_installer(BUILD / "windows-x64" / "pdf2md")
     if args.docker or args.only_docker:
         build_docker()
     print("\nFertig. Die Dateien in dist/ auf den Offline-Rechner kopieren (z.B. per USB-Stick).")

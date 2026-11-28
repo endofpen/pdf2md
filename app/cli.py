@@ -35,6 +35,9 @@ def main() -> int:
     g.add_argument("--no-images", action="store_true", help="Bilder weglassen")
     ap.add_argument("--html-tables", action="store_true", help="Tabellen als HTML ausgeben")
     ap.add_argument("--no-ocr", action="store_true", help="OCR deaktivieren")
+    ap.add_argument("--ocr-engine", choices=("builtin", "vision", "vision_all"), default="builtin",
+                    help="wer Scans liest: builtin (eingebaute OCR, offline), vision (Vision-Modell für "
+                         "gescannte Seiten) oder vision_all (Vision-Modell für jede Seite)")
     ap.add_argument("--no-front-matter", action="store_true", help="keinen Metadaten-Kopf schreiben")
     ap.add_argument("--no-page-markers", action="store_true", help="keine Seitenmarkierungen")
     ap.add_argument("--chunks", action="store_true", help="Abschnitte für RAG als .chunks.jsonl erzeugen")
@@ -65,6 +68,7 @@ def main() -> int:
             image_mode="embed" if args.embed else "none" if args.no_images else "files",
             table_format="html" if args.html_tables else "markdown",
             ocr=not args.no_ocr,
+            ocr_engine=args.ocr_engine,
             front_matter=not args.no_front_matter,
             page_markers=not args.no_page_markers,
             chunks=args.chunks,

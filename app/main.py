@@ -17,7 +17,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__, diagnostics, folders, security, settings, vision
-from .formats import FILE_TYPES, TYPE_LABELS, file_type
+from .formats import FILE_TYPES, TYPE_LABELS, PdfLocked, file_type, pdf_page_png, pdf_page_sizes
 from .jobs import Job, JobError, JobManager
 from .options import Options
 from .outputs import Outputs
@@ -29,6 +29,7 @@ DATA_DIR = Path(os.getenv("DATA_DIR", Path(tempfile.gettempdir()) / "pdf2md"))
 OUTPUT_DIR = os.getenv("OUTPUT_DIR")  # optional: Upload-Ergebnisse zusätzlich hier ablegen
 JOB_TTL = int(os.getenv("JOB_TTL_MINUTES", str(7 * 24 * 60))) * 60
 MAX_MB = int(os.getenv("MAX_UPLOAD_MB", "200"))
+MAX_EDIT_MB = 20  # Obergrenze für von Hand geändertes Markdown
 
 
 def _export(job: Job, out: Outputs) -> None:
@@ -216,6 +217,58 @@ def job_retry(job_id: str, idx: int | None = Form(None), password: str | None = 
 def item_markdown(job_id: str, idx: int, download: bool = False):
     md = _outputs(job_id, idx).md
     return FileResponse(md, media_type="text/markdown; charset=utf-8", filename=md.name if download else None)
+
+
+@app.put("/api/jobs/{job_id}/items/{idx}/markdown")
+async def item_markdown_save(job_id: str, idx: int, request: Request) -> dict:
+    """Von Hand geändertes Markdown speichern (Rohtext im Body)."""
+    job = _job(job_id)
+    body = await request.body()
+    if len(body) > MAX_EDIT_MB * 1024 * 1024:
+        raise HTTPException(413, f"Das Markdown ist größer als {MAX_EDIT_MB} MB")
+    try:
+        text = body.decode("utf-8")
+    except UnicodeDecodeError:
+        raise HTTPException(400, "Das Markdown muss UTF-8 sein")
+    try:
+        await run_in_threadpool(manager.save_markdown, job, idx, text)
+    except KeyError:
+        raise HTTPException(404, "Unbekannter Eintrag")
+    except JobError as exc:
+        raise HTTPException(409, str(exc))
+    return {"ok": True, "chars": len(text)}
+
+
+def _original(job_id: str, idx: int) -> Path:
+    try:
+        src = _job(job_id).original(idx)
+    except KeyError:
+        raise HTTPException(404, "Unbekannter Eintrag")
+    if src is None:
+        raise HTTPException(404, "Das Original-PDF ist nicht mehr da")
+    return src
+
+
+@app.get("/api/jobs/{job_id}/items/{idx}/pages")
+def item_pages(job_id: str, idx: int) -> dict:
+    """Seitengrößen des Original-PDFs für die Vorschau nebeneinander."""
+    try:
+        sizes = pdf_page_sizes(_original(job_id, idx))
+    except PdfLocked:
+        return {"locked": True, "pages": []}
+    return {"locked": False, "pages": [{"w": w, "h": h} for w, h in sizes]}
+
+
+@app.get("/api/jobs/{job_id}/items/{idx}/pages/{number}.png")
+def item_page_image(job_id: str, idx: int, number: int, w: int = 900):
+    try:
+        png = pdf_page_png(_original(job_id, idx), number, w)
+    except PdfLocked:
+        raise HTTPException(409, "Das PDF ist passwortgeschützt")
+    except IndexError:
+        raise HTTPException(404, "Seite gibt es nicht")
+    return Response(png, media_type="image/png", headers={"Cache-Control": "private, max-age=600",
+                                                         "X-Content-Type-Options": "nosniff"})
 
 
 @app.get("/api/jobs/{job_id}/items/{idx}/preview")

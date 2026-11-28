@@ -14,8 +14,12 @@ Woher Modelle kommen:
   ein lokales Ollama mit ``qwen2.5vl:7b``.
 * in der Oberfläche angelegte Modelle, gespeichert in ``<CONFIG_DIR>/vision-models.json``.
 
-Für alle gelten ``VISION_PROMPT``, ``VISION_TIMEOUT`` (Sekunden, Standard 180) und
-``VISION_MAX_TOKENS`` (optional). API-Schlüssel verlassen dieses Modul nie Richtung Oberfläche.
+Neben Bildbeschreibungen (:func:`describe_image`) liest ein Modell auf Wunsch ganze, gescannte
+Seiten als Markdown (:func:`read_page`).
+
+Für alle gelten ``VISION_PROMPT`` bzw. ``VISION_PAGE_PROMPT``, ``VISION_TIMEOUT`` (Sekunden,
+Standard 180, für ganze Seiten mindestens 300) und ``VISION_MAX_TOKENS`` (optional).
+API-Schlüssel verlassen dieses Modul nie Richtung Oberfläche.
 """
 
 from __future__ import annotations
@@ -283,6 +287,37 @@ def describe_image(path: Path, model_id: str | None = None) -> str:
     s = _settings()
     mime = IMAGE_MEDIA_TYPES.get(path.suffix.lower(), "image/png")
     return _ask(get(model_id), path.read_bytes(), mime, s["prompt"], s["timeout"], s["max_tokens"])
+
+
+# ------------------------------------------------------------------ Seiten lesen (OCR)
+PAGE_PROMPT = (
+    "Lies diese Dokumentseite vollständig ab und gib ihren Inhalt als Markdown wieder.\n"
+    "- Text wörtlich, in der Sprache der Seite, nichts zusammenfassen, nichts ergänzen.\n"
+    "- Lesereihenfolge wie ein Mensch: bei mehreren Spalten erst die linke Spalte ganz, dann die nächste.\n"
+    "- Überschriften mit #, Listen mit -, Hervorhebungen mit **.\n"
+    "- Tabellen als {tables}, jede Zeile vollständig, verbundene Zellen wiederholen.\n"
+    "- Formeln als LaTeX in $…$.\n"
+    "- Abbildungen und Fotos kurz als [Abbildung: …] beschreiben.\n"
+    "{header_footer}"
+    "Antworte nur mit dem Markdown der Seite, ohne Einleitung, ohne Erklärung, ohne Codeblock drumherum."
+)
+_FENCE_RE = re.compile(r"^```[a-zA-Z]*\s*\n(.*)\n```\s*$", re.S)
+
+
+def read_page(image: bytes, mime: str = "image/png", model_id: str | None = None, *,
+              html_tables: bool = False, skip_header_footer: bool = False) -> str:
+    """Eine gerenderte Dokumentseite vom Vision-Modell als Markdown ablesen lassen.
+
+    Eigene Anweisung über ``VISION_PAGE_PROMPT``; ganze Seiten brauchen länger als ein Bild, daher
+    mindestens 300 s Zeit. Ein um die Antwort gelegter Codeblock wird entfernt."""
+    s = _settings()
+    prompt = os.getenv("VISION_PAGE_PROMPT") or PAGE_PROMPT.format(
+        tables="HTML-Tabellen (<table>)" if html_tables else "Markdown-Tabellen",
+        header_footer="- Kopf- und Fußzeilen sowie Seitenzahlen weglassen.\n" if skip_header_footer else "",
+    )
+    text = _ask(get(model_id), image, mime, prompt, max(s["timeout"], 300), s["max_tokens"])
+    m = _FENCE_RE.match(text.strip())
+    return (m.group(1) if m else text).strip()
 
 
 # ------------------------------------------------------------------ Verbindungstest

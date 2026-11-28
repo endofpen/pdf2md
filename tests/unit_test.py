@@ -53,6 +53,8 @@ def options_checks() -> None:
     check("Optionen: auch direkt (CLI) begrenzt", Options(chunk_size=10**6).chunk_size == 20000)
     p = Options(password="geheim").public()
     check("Optionen: Passwort nie in public()", "password" not in p and Options.from_public(p).password is None)
+    check("Optionen: Leser für Scans", Options.from_form({"ocr_engine": "vision"}).ocr_engine == "vision"
+          and raises(ValueError, lambda: Options.from_form({"ocr_engine": "tesseract"})))
 
 
 # ----------------------------------------------------------- Ergebnisdateien
@@ -135,6 +137,26 @@ class FakeConvert:
         return Result(markdown="# x", md_path=md, pages=2)
 
 
+def edit_checks(mgr: JobManager, job, idx: dict, exported: list[str]) -> None:
+    """Original für die Vorschau nebeneinander und von Hand geändertes Markdown."""
+    gut = idx["gut.pdf"]
+    check("Bearbeiten: Original nur für fertige PDFs", job.original(gut) is not None
+          and job.original(idx["fremd.pdf"]) is None and raises(KeyError, lambda: job.original(99))
+          and [it for it in job.view()["items"] if it["idx"] == gut][0]["original"] is True)
+    out = job.outputs(gut)
+    out.write_chunks([{"text": "alt"}])
+    exported.clear()
+    text = f"---\nconverter: {GENERATOR}\n---\n\n<!-- Seite 1 -->\n\n# Korrigiert\n\nNeuer Text\r\n"
+    mgr.save_markdown(job, gut, text)
+    item = [it for it in job.view()["items"] if it["idx"] == gut][0]
+    chunks = out.chunks.read_text(encoding="utf-8")
+    check("Bearbeiten: Markdown gespeichert, Abschnitte neu, Export aktualisiert",
+          out.md.read_text(encoding="utf-8").endswith("Neuer Text\n") and "Korrigiert" in chunks and "alt" not in chunks
+          and item.get("edited") and exported == ["gut.md"] and out.is_generated())
+    check("Bearbeiten: nur fertige Einträge", raises(JobError, lambda: mgr.save_markdown(job, idx["fremd.pdf"], "x"))
+          and raises(KeyError, lambda: mgr.save_markdown(job, 99, "x")))
+
+
 def job_checks(tmp: Path) -> None:
     root = tmp / "jobs-src"
     root.mkdir()
@@ -182,6 +204,8 @@ def job_checks(tmp: Path) -> None:
     check("Job: alle Fehlgeschlagenen wiederholen", fake.calls == ["kaputt.pdf"] and job.view()["state"] == "done")
     check("Job: nichts mehr zu wiederholen", job.view()["retryable"] == 1 and raises(JobError, lambda: mgr.retry(job, idx["gut.pdf"])))
 
+    edit_checks(mgr, job, idx, exported)
+
     job2 = mgr.create("folder", str(root), Options(), plan_folder(root, ["pdf"], only_new=False))
     mgr.cancel(job2)
     mgr.run_pending()
@@ -204,6 +228,7 @@ class _FakeVisionServer:
         import threading
 
         self.requests: list[tuple[str, dict, dict]] = []
+        self.reply: str | None = None  # eigene Antwort statt der Standardantwort
         outer = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -219,7 +244,7 @@ class _FakeVisionServer:
                     self.wfile.write(b'{"error": "unauthorized"}')
                     return
                 if self.path.endswith("/chat/completions"):
-                    out = {"choices": [{"message": {"content": "<think>Hmm, ein Bild.</think>\nEin rotes Quadrat."}}]}
+                    out = {"choices": [{"message": {"content": outer.reply or "<think>Hmm, ein Bild.</think>\nEin rotes Quadrat."}}]}
                 else:
                     out = {"message": {"content": "Ein blaues Quadrat."}}
                 data = json.dumps(out).encode()
@@ -274,6 +299,13 @@ def vision_checks(tmp: Path) -> None:
             msg = str(exc)
         check("Vision: falscher Schlüssel gibt verständliche Meldung ohne Schlüssel",
               "API-Schlüssel prüfen" in msg and "falsch" not in msg)
+        srv.reply = "```markdown\n# Vertrag\n\n| A | B |\n```"
+        page = _with_env(env, lambda: vision.read_page(b"\xff\xd8\xff", "image/jpeg", html_tables=True,
+                                                        skip_header_footer=True))
+        prompt = srv.requests[-1][2]["messages"][0]["content"][0]["text"]
+        check("Vision: Seite lesen liefert Markdown ohne Codeblock, Anweisung folgt den Optionen",
+              page == "# Vertrag\n\n| A | B |" and "HTML-Tabellen" in prompt and "Kopf- und Fußzeilen" in prompt)
+        srv.reply = None
         no_key = _with_env({"VISION_URL": srv.url}, lambda: vision.get())
         check("Vision: ohne Schlüssel und /v1 bleibt Ollama Standard", no_key.resolved_api == "ollama")
     finally:

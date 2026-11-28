@@ -12,10 +12,19 @@ eigenen Dokumenten anzureichern. Läuft **komplett offline**.
   (`bericht.pdf` → `bericht.md`). Pfad eintippen oder per Ordner-Browser wählen, Dateitypen auswählen.
   Bereits umgewandelte Dateien werden übersprungen, eigene `.md`-Dateien nie überschrieben.
 - **Dateien hochladen** – mehrere auf einmal, Vorschau, Download als `.md` oder `.zip`
+- **Original daneben:** Bei PDFs steht in der Vorschau links die Original-Seite, rechts das Markdown.
+  Beide Seiten laufen beim Scrollen mit, so fällt sofort auf, wo die Umwandlung danebenliegt.
+- **Markdown bearbeiten:** Fehler direkt in der Vorschau korrigieren und speichern (auch neben dem
+  Original). Download, ZIP und RAG-Abschnitte enthalten danach den korrigierten Stand.
 - **Formate:** PDF, Word (`.docx`), PowerPoint (`.pptx`), Excel (`.xlsx`, `.xls`), HTML, E-Mail
   (`.eml` inkl. Anhängen, Outlook `.msg`)
 - **Bilder & Grafiken** werden extrahiert – als Dateien (`bericht_images/`), Base64-eingebettet oder weggelassen
 - **OCR** für gescannte Seiten und Text in Bildern (RapidOCR – keine Zusatzinstallation nötig)
+- **Scans per Vision-Modell lesen** (optional): Das Modell liest gescannte Seiten (oder auf Wunsch
+  jede Seite) samt Tabellen, Formeln und Handschrift; ist es nicht erreichbar, übernimmt die
+  eingebaute Texterkennung
+- **Mehrspaltige Seiten und Tabellen:** Eine Layout-Erkennung (PyMuPDF) liest Spalten in der
+  richtigen Reihenfolge und erkennt Tabellen auch ohne Linien, auch auf gescannten Seiten
 - **Metadaten-Kopf** (YAML): Titel, Autor, Datum, Quelle, Seitenzahl – damit das LLM Quellen nennen kann
 - **Seitenmarkierungen** `<!-- Seite 12 -->` / `<!-- Folie 3 -->` – Antworten im Original nachprüfen
 - **Abschnitte für RAG** (`bericht.chunks.jsonl`): an Überschriften geteilt, mit Überschriften-Pfad und Seiten
@@ -34,13 +43,19 @@ eigenen Dokumenten anzureichern. Läuft **komplett offline**.
 
 ### Ohne Internet (Offline-Paket) – empfohlen
 
-Unter **Releases** gibt es ein fertiges Paket für Windows mit portablem Python und allen
-Abhängigkeiten. Herunterladen, auf den Offline-Rechner kopieren, entpacken, `start.bat`
-doppelklicken – kein Internet, keine Installation, kein Python nötig. Pakete für Linux, macOS
-und Docker lassen sich mit `scripts/build_offline.py` selbst bauen.
+Unter **Releases** gibt es zwei Varianten für Windows 10/11, beide mit portablem Python und allen
+Abhängigkeiten, ohne Internet und ohne Administratorrechte:
+
+- **`pdf2md-setup-windows-x64.exe`** ausführen: installiert pdf2md mit Eintrag im Startmenü (auf
+  Wunsch auch auf dem Desktop) und lässt sich unter „Apps“ wieder entfernen.
+- **`pdf2md-offline-windows-x64.zip`** entpacken und **`pdf2md.exe`** doppelklicken, z. B. vom USB-Stick.
+
+pdf2md öffnet sich im Browser und legt ein Symbol in den Infobereich der Taskleiste: Klick darauf
+öffnet pdf2md wieder, Rechtsklick → *Beenden* beendet es. Pakete für Linux, macOS und Docker lassen
+sich mit `scripts/build_offline.py` selbst bauen.
 Details: **[OFFLINE.md](OFFLINE.md)**.
 
-### Aus dem Quellcode (Python 3.10+ und Internet beim ersten Start)
+### Aus dem Quellcode (Python 3.11+ und Internet beim ersten Start)
 
 | System | Start |
 |---|---|
@@ -114,10 +129,17 @@ Eine Zeile in `bericht.chunks.jsonl`:
 {"id": "bericht.pdf#4", "source": "bericht.pdf", "chunk": 4, "headings": ["Finanzen", "Umsatz"], "page_start": 5, "page_end": 6, "text": "## Umsatz\n\n…"}
 ```
 
-## Bildbeschreibung mit einem Vision-Modell
+## Vision-Modell: Bilder beschreiben und Scans lesen
 
-In der Web-App unter Optionen „Bilder beschreiben“ anhaken und darunter das Modell wählen. Unter
-jedem Bild landet dann ein Block `> **Bildbeschreibung:** …`.
+Ein Vision-Modell kann zwei Dinge übernehmen, beide unter **Optionen**:
+
+- **Bilder beschreiben** anhaken: Unter jedem Bild landet ein Block `> **Bildbeschreibung:** …`.
+- **Texterkennung → Gelesen von:** *Vision-Modell, nur Scans* schickt gescannte Seiten als Bild ans
+  Modell, das sie als Markdown abliest (Lesereihenfolge bei Spalten, Tabellen, Formeln als LaTeX,
+  Handschrift). *Vision-Modell, alle Seiten* macht das für jede Seite, etwa bei sehr komplexen
+  Tabellen. Normale Seiten mit echtem Text bleiben sonst beim schnellen, eingebauten Weg. Antwortet
+  das Modell nicht, liest die eingebaute Texterkennung weiter und das Ergebnis nennt die Seite.
+  Nur für PDFs; Bilder auf vom Modell gelesenen Seiten werden kurz als `[Abbildung: …]` beschrieben.
 
 **Modell auf einem Server (Firma, Rechenzentrum, Cloud).** Fast alle Server sprechen die
 OpenAI-kompatible API: vLLM, NVIDIA NIM, LiteLLM, Open WebUI, LM Studio, llama.cpp und die meisten
@@ -138,7 +160,8 @@ lesen kann; ein reines Textmodell fällt dabei auf. Getestet werden die Eingaben
 - Anlegen, ändern und testen geht nur, wenn pdf2md lokal läuft (`HOST=127.0.0.1`). Im
   Netzwerk-Betrieb sind die Modelle nur auswählbar; `VISION_SETTINGS=on` hebt das auf.
 - Denk-Abschnitte von Reasoning-Modellen (`<think>…</think>`) werden aus der Antwort entfernt.
-- Kommandozeile: `python -m app.cli bericht.pdf --describe-images --vision-model "Nemotron Firma"`.
+- Kommandozeile: `python -m app.cli bericht.pdf --describe-images --vision-model "Nemotron Firma"`,
+  Scans per Modell lesen: `--ocr-engine vision` (oder `vision_all` für jede Seite).
 
 Alternativ lässt sich ein Modell fest in **`pdf2md.env`** neben `start.bat`/`start.sh` eintragen
 (Vorlage: [`pdf2md.env.example`](pdf2md.env.example)), etwa für Docker oder eine zentrale Vorgabe.
@@ -181,6 +204,7 @@ lässt sich mit `PDF2MD_ENV=/pfad/zur/datei` angeben.
 | `VISION_TIMEOUT` | `180` | Sekunden pro Bild |
 | `VISION_MAX_TOKENS` | – | Obergrenze der Antwortlänge (manche Gateways verlangen sie) |
 | `VISION_PROMPT` | (deutscher Standardprompt) | Eigener Prompt für Bildbeschreibungen |
+| `VISION_PAGE_PROMPT` | (deutscher Standardprompt) | Eigener Prompt, wenn das Modell ganze Seiten liest |
 | `VISION_SETTINGS` | – | `on`: Modelle auch im Netzwerk-Betrieb in der Oberfläche ändern und testen |
 | `CONFIG_DIR` | Einstellungsordner des Systems | Ablage der in der Oberfläche angelegten Modelle |
 
@@ -209,6 +233,8 @@ curl -F path=/daten/docs -F types=pdf,word http://localhost:8000/api/folder     
 # Status / Ergebnis
 curl http://localhost:8000/api/jobs/<job_id>
 curl http://localhost:8000/api/jobs/<job_id>/items/0/markdown
+# korrigiertes Markdown speichern
+curl -X PUT --data-binary @korrigiert.md http://localhost:8000/api/jobs/<job_id>/items/0/markdown
 # Fehlerbericht (ein Job bzw. alle Jobs im Verlauf)
 curl -OJ http://localhost:8000/api/jobs/<job_id>/report
 curl -OJ http://localhost:8000/api/report

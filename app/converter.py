@@ -62,19 +62,24 @@ def _clean(md: str) -> str:
 
 
 def convert_file(src: Path, md_path: Path, opts: Options, progress=None, cancelled=None, display_name: str | None = None,
-                 describe: Callable[[Path], str] | None = None) -> Result:
+                 describe: Callable[[Path], str] | None = None,
+                 read_page: Callable[[bytes, str], str] | None = None) -> Result:
     """Wandelt ``src`` um und schreibt das Ergebnis nach ``md_path`` (+ Bilder/Abschnitte daneben).
 
-    ``describe`` beschreibt ein Bild (nur bei ``opts.describe_images``); Standard ist das Vision-Modell
-    ``opts.vision_model``."""
+    ``describe`` beschreibt ein Bild (nur bei ``opts.describe_images``), ``read_page`` liest eine
+    gescannte Seite als Markdown (nur bei ``opts.ocr_engine`` ``vision``/``vision_all``). Standard
+    für beide ist das Vision-Modell ``opts.vision_model``."""
     describe = describe or (lambda path: vision.describe_image(path, opts.vision_model or None))
+    read_page = read_page or (lambda image, mime: vision.read_page(
+        image, mime, opts.vision_model or None, html_tables=opts.table_format == "html",
+        skip_header_footer=opts.strip_header_footer))
     progress = progress or (lambda done, total: None)
     cancelled = cancelled or (lambda: False)
     display_name = display_name or src.name
     out = Outputs(md_path)
 
     with tempfile.TemporaryDirectory(prefix="pdf2md-") as tmp:
-        ex = extract(src, Path(tmp) / "raw", opts, progress, cancelled)
+        ex = extract(src, Path(tmp) / "raw", opts, progress, cancelled, read_page)
         warnings = list(ex.warnings)
 
         # ---- Bildbeschreibungen (lokales Vision-Modell)

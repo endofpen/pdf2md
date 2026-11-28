@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- pdf2md: das Markdown-Zeichen (M und Pfeil nach unten) als Netz aus Knoten und Verbindungen -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#16243b"/>
+      <stop offset="1" stop-color="#0a0d14"/>
+    </linearGradient>
+    <linearGradient id="ink" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#9ad6ff"/>
+      <stop offset="1" stop-color="#3c9cf0"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#bg)"/>
+  <rect x="9" y="9" width="238" height="238" rx="55" fill="none" stroke="#5ab9fc" stroke-opacity=".38" stroke-width="2"/>
+  <!-- feines Netz im Hintergrund -->
+  <g stroke="#5ab9fc" stroke-opacity=".22" stroke-width="2" fill="none">
+    <path d="M40 60 L72 84 M184 44 L144 84 M214 96 L196 80 M40 204 L68 180 M220 206 L196 186"/>
+  </g>
+  <g fill="#5ab9fc" fill-opacity=".45">
+    <circle cx="40" cy="60" r="4"/><circle cx="184" cy="44" r="4"/><circle cx="214" cy="96" r="4"/>
+    <circle cx="40" cy="204" r="4"/><circle cx="220" cy="206" r="4"/>
+  </g>
+  <!-- M und Pfeil -->
+  <g fill="none" stroke="url(#ink)" stroke-width="18" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M72 180 V84 L108 132 L144 84 V180"/>
+    <path d="M196 80 V184 M172 160 L196 184 L220 160"/>
+  </g>
+  <!-- Knoten an den Ecken des M -->
+  <g fill="#eaf6ff">
+    <circle cx="72" cy="84" r="11"/><circle cx="108" cy="132" r="11"/><circle cx="144" cy="84" r="11"/>
+    <circle cx="72" cy="180" r="9"/><circle cx="144" cy="180" r="9"/><circle cx="196" cy="80" r="9"/>
+  </g>
+</svg>

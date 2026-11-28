@@ -109,7 +109,7 @@ async function init() {
   $("#chunks").addEventListener("change", syncChunkField);
   syncChunkField();
   if ($("#vision_model").selectedIndex < 0) $("#vision_model").selectedIndex = 0;  // gespeichertes Modell gelöscht
-  $("#describe_images").addEventListener("change", syncVisionField);
+  for (const id of ["describe_images", "ocr", "ocr_engine"]) $("#" + id).addEventListener("change", syncVisionField);
   syncVisionField();
 
   setMode(store.get("mode", "upload"));
@@ -124,7 +124,12 @@ function saveOptions() {
   store.set("options", o);
 }
 function syncChunkField() { $("#chunk-size-field").hidden = !$("#chunks").checked; }
-function syncVisionField() { $("#vision-field").hidden = !$("#describe_images").checked; }
+// Das Vision-Modell wird gebraucht für Bildbeschreibungen und wenn es Seiten lesen soll
+function syncVisionField() {
+  const ocr = $("#ocr").checked;
+  $("#ocr-engine-field").hidden = !ocr;
+  $("#vision-field").hidden = !($("#describe_images").checked || (ocr && $("#ocr_engine").value !== "builtin"));
+}
 function optionsForm(fd) {
   for (const el of optionFields()) fd.append(el.id, el.type === "checkbox" ? String(el.checked) : el.value);
   if ($("#password").value) fd.append("password", $("#password").value);
@@ -391,6 +396,7 @@ function itemDetails(it) {
     if (it.images) p.push(plural(it.images, "Bild", "Bilder"));
     if (it.chunks) p.push(plural(it.chunks, "Abschnitt", "Abschnitte"));
     if (it.seconds !== undefined) p.push(`${String(it.seconds).replace(".", ",")} s`);
+    if (it.edited) p.push("von Hand bearbeitet");
     let html = p.join(", ") || "–";
     for (const w of it.warnings || []) html += `<span class="warn-text">${esc(w)}</span>`;
     return html;
@@ -479,6 +485,7 @@ function renderJob(job) {
     const base = `api/jobs/${job.id}/items/${it.idx}`;
     const actions = it.status === "done" ? `
       <button class="icon-btn view" title="Ansehen" aria-label="Ansehen">${icon("eye")}</button>
+      <button class="icon-btn edit" title="Bearbeiten" aria-label="Markdown bearbeiten">${icon("pencil")}</button>
       <a class="icon-btn" href="${base}/markdown?download=true" title="${esc(it.md_name)} herunterladen" aria-label="Markdown herunterladen">${icon("download")}</a>` : "";
     tr.innerHTML = `
       <td><div class="file-cell">${typeBadge(it.type)}<div class="fn"><strong title="${esc(it.filename)}">${esc(it.name)}</strong><span>${it.status === "done" || isFolder ? "→\u00a0" + esc(it.target) : ""}</span></div></div></td>
@@ -493,23 +500,56 @@ function renderJob(job) {
       $(".details", tr).append(f);
     }
     const view = $(".view", tr);
-    if (view) view.onclick = () => openViewer(job, it);
+    if (view) view.onclick = () => openViewer(job, it, tr);
+    const edit = $(".edit", tr);
+    if (edit) edit.onclick = () => openViewer(job, it, tr, "edit");
     tbody.append(tr);
   }
   return panel;
 }
 
 // ------------------------------------------------------------------ Vorschau
+// Links optional das Original-PDF (Seitenbilder vom Server), rechts Vorschau, Rohtext oder Editor.
+// Beide Seiten laufen beim Scrollen mit: Bezugspunkte sind die Seitenmarkierungen <!-- Seite N -->.
 const viewer = $("#viewer");
-$("#viewer-close").onclick = () => viewer.close();
-viewer.addEventListener("click", e => { if (e.target === viewer) viewer.close(); });
-$$("#viewer .seg").forEach(b => b.onclick = () => {
-  $$("#viewer .seg").forEach(x => x.classList.toggle("active", x === b));
-  $("#viewer-preview").hidden = b.dataset.view !== "preview";
-  $("#viewer-raw").hidden = b.dataset.view !== "raw";
-});
+const V = { job: null, it: null, base: "", md: "", view: "preview", original: false, leader: null, row: null };
+const mdPane = $("#md-pane"), origPane = $("#orig-pane"), editor = $("#viewer-edit");
+const wide = matchMedia("(min-width: 900px)");
 
-// Der Server liefert die Vorschau schon mit Bildverweisen auf den Bild-Endpunkt (…/preview)
+function closeViewer() {
+  if (editor.value !== V.md && !confirm("Ungespeicherte Änderungen verwerfen?")) return;
+  viewer.close();
+}
+$("#viewer-close").onclick = closeViewer;
+viewer.addEventListener("click", e => { if (e.target === viewer) closeViewer(); });
+viewer.addEventListener("cancel", e => { e.preventDefault(); closeViewer(); });
+$$("#viewer .seg").forEach(b => b.onclick = () => setView(b.dataset.view));
+
+function setView(view, keepPage = true) {
+  const page = currentPage();
+  V.view = view;
+  $$("#viewer .seg").forEach(x => x.classList.toggle("active", x.dataset.view === view));
+  $("#viewer-preview").hidden = view !== "preview";
+  $("#viewer-raw").hidden = view !== "raw";
+  editor.hidden = view !== "edit";
+  $("#edit-foot").hidden = view !== "edit";
+  mdPane.classList.toggle("editing", view === "edit");
+  const text = currentText();
+  if (view === "preview") $("#viewer-preview").innerHTML = renderMarkdown(previewText(text));
+  if (view === "raw") $("#viewer-raw").textContent = text;
+  if (view === "edit") editor.focus({ preventScroll: true });
+  if (keepPage) requestAnimationFrame(() => scrollMdTo(page, false));
+}
+const currentText = () => editor.dataset.touched === "1" ? editor.value : V.md;
+
+// Bildverweise ![…](bericht_images/…) auf den Bild-Endpunkt umbiegen (wie Outputs.preview auf dem Server)
+function previewText(md) {
+  const stem = V.it.md_name.replace(/\.[^.]+$/, "");
+  const ref = (stem + "_images").replace(/ /g, "%20").replace(/\(/g, "%28").replace(/\)/g, "%29");
+  const re = new RegExp(`(!\\[[^\\]]*\\]\\()${ref.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/`, "g");
+  return md.replace(re, `$1${V.base}/images/`);
+}
+
 function renderMarkdown(md) {
   let fm = "";
   const m = md.match(/^---\n([\s\S]*?)\n---\n/);
@@ -524,33 +564,194 @@ function renderMarkdown(md) {
     fm = `<div class="fm"><div class="fm-head">Metadaten</div><dl>${rows}</dl></div>`;
     md = md.slice(m[0].length);
   }
-  md = md.replace(/^<!-- (Seite|Folie) (\d+) -->$/gm, (_, k, n) => `<div class="page-marker">${k} ${n}</div>`);
-  return fm + DOMPurify.sanitize(marked.parse(md));
+  md = md.replace(/^<!-- (Seite|Folie) (\d+) -->$/gm, (_, k, n) => `<div class="page-marker" data-page="${n}">${k} ${n}</div>`);
+  return fm + DOMPurify.sanitize(marked.parse(md), { ADD_ATTR: ["data-page"] });
 }
 
-async function openViewer(job, it) {
-  const base = `api/jobs/${job.id}/items/${it.idx}`;
+// ---- Original-PDF
+function setOriginal(on) {
+  V.original = on && V.it?.original;
+  $("#viewer-original").setAttribute("aria-pressed", String(!!V.original));
+  origPane.hidden = !V.original;
+  $("#viewer-body").classList.toggle("split", !!V.original);
+  viewer.classList.toggle("wide", !!V.original);
+  if (V.original && !$("#orig-pages").dataset.loaded) loadPages();
+}
+$("#viewer-original").onclick = () => {
+  const page = currentPage();
+  setOriginal(!V.original);
+  store.set("viewerOriginal", V.original);
+  requestAnimationFrame(() => scrollOrigTo(page));
+};
+
+async function loadPages() {
+  const box = $("#orig-pages");
+  box.dataset.loaded = "1";
+  box.innerHTML = `<p class="subtle orig-note">Lade Seiten …</p>`;
+  let info;
+  try { info = await api(`${V.base}/pages`); }
+  catch (err) { box.innerHTML = `<p class="err-text orig-note">${esc(err.message)}</p>`; return; }
+  if (info.locked) {
+    box.innerHTML = `<p class="subtle orig-note">${icon("lock")}Das PDF ist passwortgeschützt. Seine Seiten lassen sich hier nicht zeigen.</p>`;
+    return;
+  }
+  const px = Math.min(1600, Math.ceil(origPane.clientWidth * (window.devicePixelRatio || 1) / 200) * 200 || 1000);
+  box.innerHTML = info.pages.map((p, i) => `
+    <figure class="orig-page" data-page="${i + 1}" style="aspect-ratio: ${p.w} / ${p.h}">
+      <img loading="lazy" decoding="async" alt="Seite ${i + 1} des Originals" src="${V.base}/pages/${i + 1}.png?w=${px}">
+      <span class="orig-no">${i + 1}</span>
+    </figure>`).join("");
+  $$(".orig-page", box).forEach(f => f.onclick = () => { V.leader = origPane; scrollMdTo(+f.dataset.page, true); });
+}
+
+// ---- Mitlaufen beim Scrollen: wer gerade bedient wird, führt
+for (const pane of [mdPane, origPane, editor]) {
+  for (const ev of ["wheel", "pointerdown", "touchstart", "keydown"]) pane.addEventListener(ev, () => (V.leader = pane), { passive: true });
+}
+const markersIn = el => $$(".page-marker", el);
+function currentPage() {
+  if (V.view === "edit") return pageAtOffset(editor.value, editorOffset());
+  if (V.view !== "preview") return 1;
+  const top = mdPane.getBoundingClientRect().top + 80;
+  let page = 1;
+  for (const m of markersIn($("#viewer-preview"))) { if (m.getBoundingClientRect().top <= top) page = +m.dataset.page; else break; }
+  return page;
+}
+function pageAtOffset(text, offset) {
+  let page = 1;
+  for (const m of text.matchAll(/^<!-- (?:Seite|Folie) (\d+) -->$/gm)) { if (m.index <= offset) page = +m[1]; else break; }
+  return page;
+}
+// Textstelle oben im Editor, geschätzt aus der Scrollposition (Zeilen umbrechen, darum anteilig)
+function editorOffset() {
+  const max = editor.scrollHeight - editor.clientHeight;
+  return max > 0 ? Math.round(editor.value.length * editor.scrollTop / max) : 0;
+}
+function scrollOrigTo(page) {
+  if (!V.original) return;
+  const f = $(`.orig-page[data-page="${page}"]`, origPane);
+  if (f) origPane.scrollTop = f.offsetTop - 12;
+}
+function scrollMdTo(page, fromUser) {
+  if (V.view === "preview") {
+    const m = $(`.page-marker[data-page="${page}"]`, $("#viewer-preview"));
+    mdPane.scrollTop = m ? m.offsetTop - 16 : (page <= 1 ? 0 : mdPane.scrollTop);
+  } else if (V.view === "edit") {
+    const i = editor.value.search(new RegExp(`^<!-- (?:Seite|Folie) ${page} -->$`, "m"));
+    if (i >= 0) {
+      editor.scrollTop = (editor.scrollHeight - editor.clientHeight) * i / Math.max(1, editor.value.length);
+      if (fromUser) editor.setSelectionRange(i, i);
+    } else if (page <= 1) editor.scrollTop = 0;
+  }
+}
+// Stetiges Mitlaufen: Seitenanfänge sind auf beiden Seiten Stützpunkte, dazwischen wird anteilig
+// gerechnet. Im Editor und im Rohtext wird die Höhe aus der Textstelle geschätzt (Zeilen brechen um).
+const MARK_RE = /^<!-- (?:Seite|Folie) (\d+) -->$/gm;
+function anchors(pane) {
+  if (pane === origPane) return { pts: $$(".orig-page", origPane).map(f => [+f.dataset.page, f.offsetTop]), end: origPane.scrollHeight };
+  if (pane === mdPane && V.view === "preview")
+    return { pts: markersIn($("#viewer-preview")).map(m => [+m.dataset.page, m.offsetTop]), end: mdPane.scrollHeight };
+  const text = pane === editor ? editor.value : currentText(), len = Math.max(1, text.length), h = pane.scrollHeight;
+  return { pts: [...text.matchAll(MARK_RE)].map(m => [+m[1], h * m.index / len]), end: h };
+}
+function syncPanes(from, to) {
+  const a = anchors(from), b = anchors(to);
+  if (!a.pts.length || !b.pts.length) return;
+  const maxFrom = from.scrollHeight - from.clientHeight, maxTo = to.scrollHeight - to.clientHeight;
+  if (from.scrollTop >= maxFrom - 1) { to.scrollTop = maxTo; return; }
+  if (from.scrollTop <= 0) { to.scrollTop = 0; return; }
+  const y = from.scrollTop + from.clientHeight * .3;
+  const other = new Map(b.pts);
+  const pairs = [[0, 0], ...a.pts.filter(([pg]) => other.has(pg)).map(([pg, pos]) => [pos, other.get(pg)]), [a.end, b.end]];
+  let i = 0;
+  while (i < pairs.length - 2 && pairs[i + 1][0] <= y) i++;
+  const [a0, b0] = pairs[i], [a1, b1] = pairs[i + 1];
+  const f = a1 > a0 ? Math.min(1, Math.max(0, (y - a0) / (a1 - a0))) : 0;
+  to.scrollTop = b0 + f * (b1 - b0) - to.clientHeight * .3;
+}
+let syncFrame = 0;
+function follow(source) {
+  if (V.leader !== source || syncFrame || !V.original) return;
+  syncFrame = requestAnimationFrame(() => {
+    syncFrame = 0;
+    syncPanes(source, source === origPane ? (V.view === "edit" ? editor : mdPane) : origPane);
+  });
+}
+mdPane.addEventListener("scroll", () => follow(mdPane), { passive: true });
+origPane.addEventListener("scroll", () => follow(origPane), { passive: true });
+editor.addEventListener("scroll", () => follow(editor), { passive: true });
+editor.addEventListener("click", () => { V.leader = editor; scrollOrigTo(pageAtOffset(editor.value, editor.selectionStart)); });
+
+// ---- Bearbeiten
+function syncEditState() {
+  const changed = editor.value !== V.md;
+  editor.dataset.touched = changed ? "1" : "";
+  $("#edit-status").textContent = changed ? "Ungespeicherte Änderungen" : "Keine Änderungen";
+  $("#edit-status").classList.toggle("changed", changed);
+  $("#edit-save").disabled = $("#edit-discard").disabled = !changed;
+}
+editor.addEventListener("input", syncEditState);
+editor.addEventListener("keydown", e => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") { e.preventDefault(); saveEdit(); }
+});
+$("#edit-discard").onclick = () => { editor.value = V.md; syncEditState(); };
+$("#edit-save").onclick = saveEdit;
+
+async function saveEdit() {
+  if (editor.value === V.md) return true;
+  const btn = $("#edit-save");
+  btn.disabled = true;
+  try {
+    await api(`${V.base}/markdown`, { method: "PUT", headers: { "Content-Type": "text/markdown; charset=utf-8" }, body: editor.value });
+  } catch (err) {
+    toast(`Nicht gespeichert: ${err.message}`);
+    btn.disabled = false;
+    return false;
+  }
+  V.md = editor.value;
+  syncEditState();
+  V.it.edited = true;
+  if (V.row) $(".details", V.row).innerHTML = itemDetails(V.it);
+  toast("Gespeichert");
+  return true;
+}
+// Herunterladen nimmt den gespeicherten Stand: vorher speichern
+$("#viewer-dl").addEventListener("click", async e => {
+  if (editor.value === V.md) return;
+  e.preventDefault();
+  if (await saveEdit()) location.href = $("#viewer-dl").href;
+});
+$("#viewer-copy").onclick = async () => {
+  try { await navigator.clipboard.writeText(currentText()); toast("Markdown kopiert"); }
+  catch { toast("Kopieren nicht möglich"); }
+};
+
+async function openViewer(job, it, row = null, view = "preview") {
+  Object.assign(V, { job, it, row, base: `api/jobs/${job.id}/items/${it.idx}`, md: "", leader: null });
   $("#viewer-title").textContent = it.md_name;
   $("#viewer-meta").textContent = it.filename;
-  $("#viewer-dl").href = `${base}/markdown?download=true`;
+  $("#viewer-dl").href = `${V.base}/markdown?download=true`;
   $("#viewer-preview").innerHTML = `<p class="subtle">Lade …</p>`;
   $("#viewer-raw").textContent = "";
-  $$("#viewer .seg")[0].click();
+  editor.value = "";
+  syncEditState();
+  $("#orig-pages").innerHTML = "";
+  delete $("#orig-pages").dataset.loaded;
+  $("#viewer-original").hidden = !it.original;
+  V.view = "preview";
+  setOriginal(it.original && wide.matches && store.get("viewerOriginal", true));
   viewer.showModal();
-  let md, preview;
   try {
-    [md, preview] = await Promise.all([api(`${base}/markdown`), api(`${base}/preview`)]);
+    V.md = await api(`${V.base}/markdown`, { cache: "no-store" });
   } catch {
     $("#viewer-preview").innerHTML = `<p class="err-text">Das Markdown ist nicht mehr da. Es wurde verschoben, umbenannt oder gelöscht. Neu umwandeln legt es wieder an.</p>`;
     return;
   }
-  $("#viewer-raw").textContent = md;
-  $("#viewer-preview").innerHTML = renderMarkdown(preview);
-  $("#viewer-copy").onclick = async () => {
-    try { await navigator.clipboard.writeText(md); toast("Markdown kopiert"); }
-    catch { toast("Kopieren nicht möglich"); }
-  };
-  $(".viewer-body").scrollTop = 0;
+  editor.value = V.md;
+  syncEditState();
+  setView(view, false);
+  mdPane.scrollTop = 0;
+  origPane.scrollTop = 0;
 }
 
 // ------------------------------------------------------------------ Vision-Modelle

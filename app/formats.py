@@ -64,6 +64,7 @@ SAFE_IMAGE_SUFFIXES = set(IMAGE_MEDIA_TYPES)
 
 Progress = Callable[[int, int], None]
 Cancelled = Callable[[], bool]
+ReadPage = Callable[[bytes, str], str]  # (Bilddaten, Medientyp) -> Markdown der Seite
 
 
 class PasswordRequired(Exception):
@@ -87,13 +88,16 @@ def file_type(path: Path) -> str | None:
     return EXT_TO_TYPE.get(path.suffix.lower())
 
 
-def extract(path: Path, raw_dir: Path, opts, progress: Progress, cancelled: Cancelled) -> Extracted:
+def extract(path: Path, raw_dir: Path, opts, progress: Progress, cancelled: Cancelled,
+            read_page: ReadPage | None = None) -> Extracted:
+    """``read_page`` liest eine gerenderte Seite als Markdown (Vision-Modell), nur für PDFs mit
+    ``opts.ocr_engine`` ``vision`` oder ``vision_all``."""
     kind = file_type(path)
     raw_dir.mkdir(parents=True, exist_ok=True)
     if kind == "pdf":
-        return extract_pdf(path, raw_dir, opts, progress, cancelled)
+        return extract_pdf(path, raw_dir, opts, progress, cancelled, read_page)
     if kind == "email" and path.suffix.lower() == ".eml":
-        return extract_eml(path, raw_dir, opts, progress, cancelled)
+        return extract_eml(path, raw_dir, opts, progress, cancelled, read_page)
     if kind is None:
         raise ValueError(f"Dateityp {path.suffix or '(ohne Endung)'} wird nicht unterstützt")
     return extract_markitdown(path, raw_dir, kind)
@@ -111,7 +115,64 @@ def _pdf_date(value: str) -> str | None:
     return "-".join(p for p in m.groups() if p)
 
 
-def extract_pdf(path: Path, raw_dir: Path, opts, progress: Progress, cancelled: Cancelled) -> Extracted:
+def _vision_pages(doc, engine: str) -> list[int]:
+    """Seiten für das Vision-Modell: alle (``vision_all``) oder nur gescannte Seiten.
+
+    Gescannt heißt: pymupdf4llm würde die Seite per OCR lesen, und sie hat kaum echten Text, ist
+    größtenteils ein Bild oder ihr Text ist unlesbar. Eine normale Seite mit einem kleinen Bild, in
+    dem Text steht, bleibt beim bisherigen Weg (Text, Bild und eingebaute OCR für das Bild)."""
+    if engine == "vision_all":
+        return list(range(doc.page_count))
+    from pymupdf4llm.helpers import utils
+
+    found = []
+    for pno in range(doc.page_count):
+        try:
+            a = utils.analyze_page(doc[pno])
+        except Exception:
+            continue
+        scanned = a.get("chars_total", 0) < 40 or a.get("img_area", 0) >= .6 or a.get("bad_areas", 0) >= .3
+        if a.get("needs_ocr") and scanned:
+            found.append(pno)
+    return found
+
+
+def page_image(page, longest: int = 1800) -> tuple[bytes, str]:
+    """Seite als JPEG, längste Seite etwa ``longest`` Pixel (lesbar für Vision-Modelle, nicht zu groß)."""
+    long_pt = max(page.rect.width, page.rect.height) or 842
+    dpi = int(max(72, min(300, longest / (long_pt / 72))))
+    pix = page.get_pixmap(dpi=dpi, colorspace=pymupdf.csRGB, alpha=False)
+    return pix.tobytes("jpeg", jpg_quality=88), "image/jpeg"
+
+
+class PdfLocked(Exception):
+    """PDF ist verschlüsselt; ohne Passwort lassen sich keine Seiten zeigen."""
+
+
+def pdf_page_sizes(path: Path) -> list[tuple[float, float]]:
+    """Seitengrößen in Punkten (für die Vorschau nebeneinander, damit Platzhalter stimmen)."""
+    with pymupdf.open(path) as doc:
+        if doc.needs_pass:
+            raise PdfLocked()
+        return [(round(p.rect.width, 1), round(p.rect.height, 1)) for p in doc]
+
+
+def pdf_page_png(path: Path, number: int, width: int) -> bytes:
+    """Seite ``number`` (ab 1) als PNG, ``width`` Pixel breit (200 bis 2000). IndexError, wenn es
+    die Seite nicht gibt."""
+    width = max(200, min(2000, int(width)))
+    with pymupdf.open(path) as doc:
+        if doc.needs_pass:
+            raise PdfLocked()
+        if not 1 <= number <= doc.page_count:
+            raise IndexError(number)
+        page = doc[number - 1]
+        zoom = width / (page.rect.width or 595)
+        return page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False).tobytes("png")
+
+
+def extract_pdf(path: Path, raw_dir: Path, opts, progress: Progress, cancelled: Cancelled,
+                read_page: ReadPage | None = None) -> Extracted:
     warnings: list[str] = []
     with pymupdf.open(path) as doc:
         if doc.needs_pass:
@@ -144,12 +205,18 @@ def extract_pdf(path: Path, raw_dir: Path, opts, progress: Progress, cancelled: 
         else:
             kwargs.update(ignore_images=True)
 
-        parts: list[str] = []
+        # Seiten, die das Vision-Modell liest; alle anderen laufen über pymupdf4llm (Layout-Erkennung
+        # für Spalten und Tabellen, eingebaute Texterkennung)
+        by_model: set[int] = set()
+        if opts.ocr and getattr(opts, "ocr_engine", "builtin") != "builtin" and read_page is not None:
+            by_model = set(_vision_pages(doc, opts.ocr_engine))
+
+        texts: dict[int, str] = {}  # Seitenindex -> Markdown
+        done = 0
         progress(0, n)
-        for start in range(0, n, _PDF_BATCH):
-            if cancelled():
-                raise CancelledError()
-            pages = list(range(start, min(n, start + _PDF_BATCH)))
+
+        def layout_pages(pages: list[int]) -> None:
+            nonlocal done
             try:
                 chunks = pymupdf4llm.to_markdown(doc, pages=pages, **kwargs)
             except Exception as exc:
@@ -160,8 +227,36 @@ def extract_pdf(path: Path, raw_dir: Path, opts, progress: Progress, cancelled: 
                 chunks = pymupdf4llm.to_markdown(doc, pages=pages, **kwargs)
             for i, chunk in enumerate(chunks):
                 page_no = chunk.get("metadata", {}).get("page_number") or pages[i] + 1
-                parts.append(f"<!-- Seite {page_no} -->\n\n{chunk['text'].strip()}\n")
-            progress(min(n, start + _PDF_BATCH), n)
+                texts[page_no - 1] = chunk["text"].strip()
+            done += len(pages)
+            progress(done, n)
+
+        batch: list[int] = []
+        for pno in range(n):
+            if cancelled():
+                raise CancelledError()
+            if pno not in by_model:
+                batch.append(pno)
+                if len(batch) == _PDF_BATCH:
+                    layout_pages(batch)
+                    batch = []
+                continue
+            if batch:  # Reihenfolge der Fortschrittsanzeige einhalten
+                layout_pages(batch)
+                batch = []
+            try:
+                texts[pno] = read_page(*page_image(doc[pno])).strip()
+                done += 1
+                progress(done, n)
+            except Exception as exc:
+                # Modell nicht erreichbar o. Ä.: diese und alle weiteren Seiten wie bisher lesen
+                warnings.append(f"Vision-Modell konnte Seite {pno + 1} nicht lesen ({exc}); "
+                                "diese und weitere Seiten mit der eingebauten Texterkennung gelesen.")
+                by_model = set()
+                batch.append(pno)
+        if batch:
+            layout_pages(batch)
+        parts = [f"<!-- Seite {pno + 1} -->\n\n{texts.get(pno, '')}\n" for pno in range(n)]
 
     images = {p.name: p for p in raw_dir.iterdir() if p.is_file()}
     md = "\n\n".join(parts)
@@ -249,7 +344,8 @@ def extract_markitdown(path: Path, raw_dir: Path, kind: str) -> Extracted:
 # ------------------------------------------------------------------------ E-Mail
 
 
-def extract_eml(path: Path, raw_dir: Path, opts, progress: Progress, cancelled: Cancelled) -> Extracted:
+def extract_eml(path: Path, raw_dir: Path, opts, progress: Progress, cancelled: Cancelled,
+                read_page: ReadPage | None = None) -> Extracted:
     from markdownify import markdownify
 
     msg = email.message_from_bytes(path.read_bytes(), policy=email.policy.default)
@@ -295,7 +391,7 @@ def extract_eml(path: Path, raw_dir: Path, opts, progress: Progress, cancelled: 
                 src = Path(tmp) / f"anhang{Path(name).suffix.lower()}"
                 src.write_bytes(payload)
                 try:
-                    sub = extract(src, raw_dir / f"att{idx}", opts, lambda *_: None, cancelled)
+                    sub = extract(src, raw_dir / f"att{idx}", opts, lambda *_: None, cancelled, read_page)
                 except Exception as exc:
                     warnings.append(f"Anhang {name} nicht umgewandelt: {exc}")
                     continue
@@ -307,6 +403,7 @@ def extract_eml(path: Path, raw_dir: Path, opts, progress: Progress, cancelled: 
                 sub_md = sub_md.replace(f"]({raw_name})", f"]({new})")
             sub_md = re.sub(r"^(#{1,4}) ", r"#\1 ", sub_md, flags=re.M)  # Überschriften eine Ebene tiefer
             lines += ["", f"## Anhang: {name}", "", sub_md]
+            warnings += [f"Anhang {name}: {w}" for w in sub.warnings]
     progress(1, 1)
     meta = {"title": subject or None, "author": str(msg.get("from") or "") or None}
     try:

@@ -72,6 +72,52 @@ def _asgi_status(app, method: str, path: str, headers: dict[str, str]) -> int:
     return next(m["status"] for m in sent if m["type"] == "http.response.start")
 
 
+def _layout_pdf(path: Path) -> None:
+    """Zweispaltige Seite mit Tabelle ohne Linien (erzeugt, damit kein fremdes Dokument nötig ist)."""
+    import pymupdf
+
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_text((50, 60), "Jahresbericht", fontsize=20)
+    page.insert_textbox(pymupdf.Rect(50, 90, 285, 480), "Einleitung\n" + " ".join(f"Links{i:02d}" for i in range(1, 90)), fontsize=10)
+    page.insert_textbox(pymupdf.Rect(310, 90, 545, 480), "Ausblick\n" + " ".join(f"Rechts{i:02d}" for i in range(1, 90)), fontsize=10)
+    rows = [["Artikel", "Menge", "Preis"], ["Schrauben", "100", "4,90"], ["Dübel", "50", "3,20"], ["Winkel", "10", "7,50"]]
+    for r, row in enumerate(rows):
+        for c, cell in enumerate(row):
+            page.insert_text((50 + c * 160, 530 + r * 20), cell, fontsize=11)
+    doc.save(path)
+
+
+def layout_checks(tmp: Path) -> None:
+    src = tmp / "spalten.pdf"
+    _layout_pdf(src)
+    md = convert_file(src, tmp / "spalten.md", Options(ocr=False)).markdown
+    check("Layout: zwei Spalten nacheinander gelesen", 0 < md.find("Links89") < md.find("Rechts01"))
+    check("Layout: Tabelle ohne Linien erkannt", "|Schrauben|100|4,90|" in md.replace(" ", ""))
+
+
+def vision_ocr_checks(tmp: Path) -> None:
+    calls: list[str] = []
+
+    def model(image: bytes, mime: str) -> str:
+        calls.append(mime)
+        return "# Vom Modell gelesen\n\n| A | B |\n|---|---|\n| 1 | 2 |"
+
+    res = convert_file(SAMPLES / "sample.pdf", tmp / "vision.md", Options(ocr_engine="vision"), read_page=model)
+    check("Vision-OCR: nur die gescannte Seite geht ans Modell", calls == ["image/jpeg"]
+          and "Vom Modell gelesen" in res.markdown and "Testdokument" in res.markdown)
+    calls.clear()
+    convert_file(SAMPLES / "sample.pdf", tmp / "vision-alle.md", Options(ocr_engine="vision_all"), read_page=model)
+    check("Vision-OCR: auf Wunsch jede Seite", len(calls) == 3)
+
+    def offline(image: bytes, mime: str) -> str:
+        raise RuntimeError("Server nicht erreichbar")
+
+    res = convert_file(SAMPLES / "sample.pdf", tmp / "vision-aus.md", Options(ocr_engine="vision"), read_page=offline)
+    check("Vision-OCR: ohne Server weiter mit eingebauter Erkennung",
+          "Gescannter Vertrag" in res.markdown and any("Vision-Modell" in w for w in res.warnings))
+
+
 def security_checks(tmp: Path) -> None:
     from app import security
 
@@ -153,6 +199,8 @@ def main() -> None:
         pw = convert_file(SAMPLES / "sample-passwort.pdf", tmp / "pw.md", Options(password="geheim"))
         check("PDF mit Passwort entschlüsselt", "Gescannter Vertrag" in pw.markdown)
 
+        layout_checks(tmp)
+        vision_ocr_checks(tmp)
         security_checks(tmp)
 
         # Log-Datei der App schließen, damit der Testordner gelöscht werden kann (Windows)

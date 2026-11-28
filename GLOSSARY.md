@@ -38,3 +38,13 @@ Farbe nennt. So zeigt er Verbindungsfehler und auch reine Textmodelle, die keine
 
 **Fehlerbericht**: Markdown mit Umgebung, Optionen, Fehlermeldungen und Tracebacks zum Anhängen an
 ein Issue. Er enthält keine Dokumentinhalte und keine Passwörter.
+
+**Seitenleser** (Option `ocr_engine`): Wer gescannte Seiten liest. `builtin` ist die eingebaute
+Texterkennung (offline), `vision` schickt nur gescannte Seiten ans Modell, `vision_all` jede Seite.
+Gescannt heißt: Die Seite braucht Texterkennung und hat kaum echten Text oder ist größtenteils ein Bild.
+
+**Original** (`Job.original`): Das Original-PDF eines fertigen Eintrags, aus dem die Vorschau die
+Seiten links neben dem Markdown zeigt. Hochgeladene PDFs bleiben dafür bis zum Ablauf des Jobs liegen.
+
+**Von Hand bearbeitet** (`edited`): Ein fertiger Eintrag, dessen Markdown in der Vorschau geändert
+und gespeichert wurde. Erneutes Umwandeln überschreibt diese Änderungen.

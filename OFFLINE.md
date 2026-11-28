@@ -9,14 +9,24 @@ braucht normalerweise Internet – dafür gibt es fertige Offline-Pakete.
 Enthält ein portables Python und alle Abhängigkeiten. Auf dem Zielrechner muss **nichts**
 installiert sein – auch kein Python.
 
-1. Auf einem Rechner **mit** Internet das Paket herunterladen:
-   **GitHub → Releases** (rechte Seite der Repo-Startseite) → `pdf2md-offline-windows-x64.zip`
-   (Windows 10/11, 64 Bit). Pakete für Linux und macOS lassen sich selbst bauen (siehe unten).
+1. Auf einem Rechner **mit** Internet herunterladen: **GitHub → Releases** (rechte Seite der
+   Repo-Startseite), für Windows 10/11 (64 Bit) eine der beiden Dateien:
+   - `pdf2md-setup-windows-x64.exe`: Installationsprogramm (empfohlen)
+   - `pdf2md-offline-windows-x64.zip`: dasselbe ohne Installation, etwa für einen USB-Stick
+
+   Pakete für Linux und macOS lassen sich selbst bauen (siehe unten).
 
 2. Datei auf den Offline-Rechner kopieren (USB-Stick, Netzlaufwerk …).
-3. Entpacken und starten:
-   - **Windows:** ZIP entpacken (Rechtsklick → *Alle extrahieren*), dann `pdf2md\start.bat` doppelklicken.
-     Falls Windows SmartScreen warnt: *Weitere Informationen → Trotzdem ausführen*.
+3. Installieren bzw. entpacken und starten:
+   - **Windows, Installationsprogramm:** `pdf2md-setup-windows-x64.exe` ausführen. Installiert wird
+     ohne Administratorrechte nach `%LOCALAPPDATA%\Programs\pdf2md`, mit Eintrag im Startmenü (auf
+     Wunsch auch auf dem Desktop). Entfernen über *Einstellungen → Apps*.
+   - **Windows, ZIP:** entpacken (Rechtsklick → *Alle extrahieren*), dann `pdf2md\pdf2md.exe`
+     doppelklicken. `start.bat` startet pdf2md stattdessen mit Konsolenfenster (zeigt Meldungen).
+   - Beide Varianten sind nicht signiert. Warnt Windows SmartScreen: *Weitere Informationen →
+     Trotzdem ausführen*.
+   - pdf2md öffnet den Browser und legt ein Symbol in den Infobereich der Taskleiste. Klick darauf
+     öffnet pdf2md wieder, Rechtsklick → *Beenden* beendet es.
    - **Linux/macOS:**
      ```bash
      tar xzf pdf2md-offline-linux-x64.tar.gz
@@ -60,6 +70,7 @@ alle Zielsysteme lassen sich von jedem System aus bauen):
 ```bash
 python scripts/build_offline.py                 # alle Plattformen
 python scripts/build_offline.py windows-x64     # nur eine Plattform
+python scripts/build_offline.py windows-x64 --installer   # dazu pdf2md-setup (nur unter Windows, Inno Setup 6)
 python scripts/build_offline.py --docker        # zusätzlich Docker-Image (Docker nötig, Architektur des Build-Rechners)
 ```
 

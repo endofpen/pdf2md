@@ -62,6 +62,12 @@ def environment() -> dict[str, str]:
             env[pkg] = metadata.version(pkg)
         except metadata.PackageNotFoundError:
             env[pkg] = "nicht installiert"
+    try:  # Layout-Erkennung (Spalten, Tabellen); ohne sie liest pymupdf4llm einfacher
+        import pymupdf4llm
+
+        env["Layout-Erkennung"] = "an" if getattr(pymupdf4llm, "_use_layout", False) else "aus"
+    except Exception:
+        env["Layout-Erkennung"] = "nicht verfügbar"
     return env
 
 

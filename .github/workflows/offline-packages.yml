@@ -1,7 +1,8 @@
 name: Offline-Paket (Windows)
 
-# Baut das Offline-Paket für Windows (portables Python + alle Abhängigkeiten) auf einem
-# Windows-Runner, testet es dort ohne Paket-Index/Internet und hängt es bei Tags (v*) an das Release.
+# Baut das Offline-Paket für Windows (portables Python + alle Abhängigkeiten, pdf2md.exe) und das
+# Installationsprogramm auf einem Windows-Runner, testet beides dort ohne Paket-Index/Internet und
+# hängt sie bei Tags (v*) an das Release.
 # Linux-, macOS- und Docker-Pakete lassen sich weiterhin lokal bauen (scripts/build_offline.py).
 #
 # Es werden bewusst KEINE Workflow-Artefakte verwendet: das Paket ist mehrere hundert MB groß und
@@ -20,6 +21,7 @@ env:
   GH_TOKEN: ${{ github.token }}
   IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
   PACKAGE: pdf2md-offline-windows-x64.zip
+  SETUP: pdf2md-setup-windows-x64.exe
 
 jobs:
   release:
@@ -33,13 +35,15 @@ jobs:
             echo "Release $TAG existiert bereits"; exit 0
           fi
           cat > notes.md <<'EOF'
-          ## Offline-Paket für Windows – läuft ohne Internet und ohne installiertes Python
+          ## pdf2md für Windows – läuft ohne Internet und ohne installiertes Python
 
-          | Datei | System | Start |
+          | Datei | Für | Start |
           |---|---|---|
-          | `pdf2md-offline-windows-x64.zip` | Windows 10/11 (64 Bit) | entpacken → `start.bat` doppelklicken |
+          | `pdf2md-setup-windows-x64.exe` | Windows 10/11 (64 Bit), empfohlen | ausführen, dann „pdf2md“ im Startmenü |
+          | `pdf2md-offline-windows-x64.zip` | ohne Installation (z. B. USB-Stick) | entpacken → `pdf2md.exe` doppelklicken |
 
-          Danach http://localhost:8000 öffnen. Details: siehe OFFLINE.md.
+          pdf2md öffnet sich im Browser und hat ein Symbol im Infobereich (dort auch „Beenden“).
+          Installiert wird ohne Administratorrechte. Details: siehe OFFLINE.md.
           EOF
           gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "$TAG" --notes-file notes.md --verify-tag
 
@@ -55,8 +59,13 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - name: Paket bauen
-        run: python scripts/build_offline.py windows-x64
+      - name: Inno Setup bereitstellen
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+
+      - name: Paket und Installationsprogramm bauen
+        run: python scripts/build_offline.py windows-x64 --installer
 
       # Getestet wird das fertige Archiv, entpackt in einen eigenen Ordner (nicht der Checkout)
       - name: Entpacken
@@ -94,7 +103,30 @@ jobs:
           if (-not ($md -join "`n").Contains("Gescannter Vertrag")) { Write-Error "OCR-Text fehlt"; exit 1 }
           Write-Host "Webserver OK"
 
+      - name: Installationsprogramm testen (still installieren, pdf2md.exe starten, deinstallieren)
+        env:
+          PIP_NO_INDEX: "1"
+          HTTP_PROXY: http://127.0.0.1:9
+          HTTPS_PROXY: http://127.0.0.1:9
+          NO_PROXY: localhost,127.0.0.1
+          PORT: "8010"
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "pdf2md-install"
+          Start-Process "dist\$env:SETUP" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=`"$dir`"" -Wait
+          if (-not (Test-Path "$dir\pdf2md.exe")) { Write-Error "pdf2md.exe nicht installiert"; exit 1 }
+          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\pdf2md.lnk")) { Write-Error "Startmenü-Eintrag fehlt"; exit 1 }
+          & "$dir\pdf2md.exe"
+          $ok = $false
+          for ($i = 0; $i -lt 60; $i++) { try { Invoke-WebRequest http://127.0.0.1:8010/healthz -UseBasicParsing | Out-Null; $ok = $true; break } catch { Start-Sleep 2 } }
+          if (-not $ok) { Write-Error "pdf2md.exe startet den Server nicht"; exit 1 }
+          Write-Host "pdf2md.exe OK"
+          Start-Process "$dir\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait
+          Start-Sleep 3
+          if (Test-Path "$dir\python") { Write-Error "Deinstallation unvollständig"; exit 1 }
+          Write-Host "Deinstallation OK"
+
       - name: An Release hängen
         if: env.IS_TAG == 'true'
         shell: bash
-        run: gh release upload "$GITHUB_REF_NAME" "dist/$PACKAGE" -R "$GITHUB_REPOSITORY" --clobber
+        run: gh release upload "$GITHUB_REF_NAME" "dist/$PACKAGE" "dist/$SETUP" -R "$GITHUB_REPOSITORY" --clobber

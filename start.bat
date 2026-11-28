@@ -13,7 +13,7 @@ if exist python\python.exe (
 
 where py >nul 2>nul && (set PY=py -3) || (set PY=python)
 %PY% --version >nul 2>nul || (
-  echo Python 3.10+ wird benoetigt: https://www.python.org/downloads/
+  echo Python 3.11+ wird benoetigt: https://www.python.org/downloads/
   echo Ohne Internet: Offline-Paket verwenden, siehe OFFLINE.md
   pause
   exit /b 1

@@ -11,9 +11,13 @@ Nur dieses Modul ändert den Zustand von Jobs und Einträgen. Erlaubte Übergän
     Eintrag:  pending → running → done | error | cancelled,  pending → cancelled,
               error | cancelled → pending (wiederholen);  done und skipped bleiben, wie sie sind
 
-Nach außen gibt es Sichten (:meth:`Job.view`, :meth:`Job.summary`, :meth:`Job.report_data`)
-und die Ergebnisdateien fertiger Einträge (:meth:`Job.outputs`), aber keinen Zugriff auf die
-Rohdaten.
+Nach außen gibt es Sichten (:meth:`Job.view`, :meth:`Job.summary`, :meth:`Job.report_data`),
+die Ergebnisdateien fertiger Einträge (:meth:`Job.outputs`) und deren Original-PDF für die
+Vorschau nebeneinander (:meth:`Job.original`), aber keinen Zugriff auf die Rohdaten. Von Hand
+geändertes Markdown speichert :meth:`JobManager.save_markdown`.
+
+Hochgeladene PDFs bleiben bis zum Ablauf des Jobs liegen (für die Vorschau nebeneinander), alle
+anderen hochgeladenen Originale werden nach der Umwandlung gelöscht.
 """
 
 from __future__ import annotations
@@ -31,6 +35,7 @@ from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 
+from .chunking import make_chunks
 from .converter import CancelledError, PasswordRequired, convert_file
 from .diagnostics import log
 from .formats import file_type
@@ -138,6 +143,19 @@ class Job:
             item = items[idx]
             return Outputs(Path(item["md"])) if item["status"] == "done" else None
 
+    def original(self, idx: int) -> Path | None:
+        """Original-PDF eines fertigen Eintrags für die Vorschau nebeneinander; None, wenn es keins
+        (mehr) gibt (andere Dateitypen, verschoben, gelöscht). KeyError bei unbekanntem Eintrag."""
+        with self._lock:
+            items = self._data["items"]
+            if not 0 <= idx < len(items):
+                raise KeyError(idx)
+            item = items[idx]
+            if item["status"] != "done" or file_type(Path(item["filename"])) != "pdf":
+                return None
+            src = Path(item["src"])
+        return src if src.is_file() else None
+
     def finished_outputs(self) -> list[Outputs]:
         with self._lock:
             return [Outputs(Path(it["md"])) for it in self._data["items"] if it["status"] == "done"]
@@ -167,6 +185,7 @@ class Job:
         out["type"] = file_type(label)
         out["md_name"] = md.name
         out["target"] = str(label.parent / md.name) if self.kind == "folder" else md.name
+        out["original"] = item["status"] == "done" and out["type"] == "pdf" and Path(item["src"]).is_file()
         return out
 
     # -------------------------------------------------------- Übergänge
@@ -324,6 +343,34 @@ class JobManager:
         job._save()
         self._queue.put(job.id)
 
+    def save_markdown(self, job: Job, idx: int, text: str) -> None:
+        """Von Hand geändertes Markdown eines fertigen Eintrags speichern. Vorhandene RAG-Abschnitte
+        werden aus dem neuen Text neu erzeugt, ein Export (OUTPUT_DIR) wird aktualisiert.
+
+        KeyError bei unbekanntem Eintrag, JobError, wenn der Eintrag nicht fertig ist."""
+        out = job.outputs(idx)
+        if out is None:
+            raise JobError("Nur fertig umgewandelte Dateien lassen sich bearbeiten.")
+        text = text.replace("\r\n", "\n")
+        with job._lock:
+            item = job._data["items"][idx]
+            source = Path(item["filename"]).name
+            chunk_size = Options.from_public(job._data.get("options") or {}).chunk_size
+        out.write_markdown(text)
+        if out.chunks.is_file():
+            body = re.sub(r"\A---\n.*?\n---\n", "", text, count=1, flags=re.S)
+            out.write_chunks(make_chunks(body, source, chunk_size))
+        with job._lock:
+            item["edited"] = _now()
+            item["chars"] = len(text)
+        job._save()
+        log.info("Job %s: Eintrag %d von Hand geändert", job.id[:8], idx)
+        if self._on_item_done:
+            try:
+                self._on_item_done(job, out)
+            except Exception:
+                log.exception("Job %s: Export nach dem Bearbeiten fehlgeschlagen", job.id[:8])
+
     def delete(self, job: Job) -> None:
         self.cancel(job)
         with self._lock:
@@ -426,7 +473,7 @@ class JobManager:
                               chars=len(res.markdown), warnings=res.warnings,
                               seconds=round(time.time() - started, 1))
                 item.pop("password", None)
-            if job.kind == "upload":
+            if job.kind == "upload" and file_type(src) != "pdf":  # PDFs bleiben für die Vorschau
                 src.unlink(missing_ok=True)
             if self._on_item_done:
                 try:

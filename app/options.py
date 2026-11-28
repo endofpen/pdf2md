@@ -28,6 +28,9 @@ class Options:
     image_mode: str = field(default="files", metadata=_choices("files", "embed", "none"))
     table_format: str = field(default="markdown", metadata=_choices("markdown", "html"))
     ocr: bool = True
+    # Wer liest Scans: eingebaute Texterkennung (offline) oder das Vision-Modell, entweder nur für
+    # gescannte Seiten oder für jede Seite (schwierige Layouts, Tabellen, Formeln, Handschrift)
+    ocr_engine: str = field(default="builtin", metadata=_choices("builtin", "vision", "vision_all"))
     ocr_language: str = field(default="deu+eng", metadata=_INTERNAL)
     strip_header_footer: bool = False
     page_markers: bool = True
@@ -35,7 +38,7 @@ class Options:
     chunks: bool = False
     chunk_size: int = field(default=2000, metadata=_range(300, 20000))
     describe_images: bool = False
-    vision_model: str = ""  # Kennung des Modells für die Bildbeschreibung (leer = Standardmodell)
+    vision_model: str = ""  # Kennung des Vision-Modells für Bildbeschreibung und Seitenerkennung (leer = Standard)
     password: str | None = field(default=None, metadata=_SECRET)
     dpi: int = field(default=150, metadata=_range(72, 600, internal=True))
 
