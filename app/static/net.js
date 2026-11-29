@@ -2,7 +2,8 @@
 /* Hintergrund: ein wild gewachsenes Netz aus Knoten und Verbindungen, durch das Impulse laufen.
 
    Impulse gibt es nur, wenn etwas passiert: der Zeiger kommt einem Knoten nahe, beim Laden der
-   Seite einmal, pro umgewandelter Seite und als Welle, wenn eine Umwandlung fertig ist. In Ruhe
+   Seite einmal, pro umgewandelter Seite und als Welle, wenn eine Umwandlung fertig ist. Ein
+   Mausklick löst eine Schockwelle aus, die Knoten nach außen stößt und aufleuchten lässt. In Ruhe
    steht das Netz still und rechnet nicht. Bei „Bewegung reduzieren“ bleibt es stehen, nur das
    Aufleuchten in Zeigernähe bleibt.
 
@@ -17,9 +18,10 @@
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   const motion = () => !reduced.matches;
   const PUSH = 150, GLOW = 190, FIRE = 22, MAX_PULSES = 360;
+  const SHOCK_SPEED = 750, SHOCK_RANGE = 650, SHOCK_KICK = 420;  // px/s, px, Stoß in px/s
 
   let W = 0, H = 0, dpr = 1;
-  let nodes = [], edges = [], pulses = [];
+  let nodes = [], edges = [], pulses = [], waves = [];
   let colors = {};
   const pointer = { x: -1e4, y: -1e4, seen: 0 };
   let raf = 0, last = 0;
@@ -48,7 +50,7 @@
     dpr = Math.min(window.devicePixelRatio || 1, 2);
     W = window.innerWidth; H = window.innerHeight;
     canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
-    nodes = []; edges = []; pulses = [];
+    nodes = []; edges = []; pulses = []; waves = [];
     const rand = rng(Math.round(W / 80) * 7919 + Math.round(H / 80));
     // dicht: etwa ein Knoten auf 80 × 80 px (1440 × 900: rund 200), auf dem Handy etwa 50
     const count = Math.max(48, Math.min(320, Math.round(W * H / 6400)));
@@ -100,6 +102,12 @@
     for (let i = 0; i < 3; i++) setTimeout(() => pulse(.85), 300 + i * 200);
   }
 
+  function shock(x, y) {  // Mausklick: Ring, der sich vom Klickpunkt ausbreitet
+    if (!motion() || !nodes.length) return;
+    waves.push({ x, y, r: 0 });
+    kick();
+  }
+
   let lastProgress = "";
   function progress(p) {  // ein Impuls pro umgewandelter Seite bzw. Datei
     if (!p) return;
@@ -109,8 +117,21 @@
 
   // ---------------------------------------------------------------- Bewegung
   function step(dt) {
-    let busy = pulses.length > 0;
+    let busy = pulses.length > 0 || waves.length > 0;
     const near = performance.now() - pointer.seen < 1200;
+    for (const w of waves) {  // Knoten, die die Wellenfront in diesem Schritt überstreicht, bekommen einen Stoß
+      const r0 = w.r;
+      w.r += SHOCK_SPEED * dt;
+      const fall = Math.max(0, 1 - w.r / SHOCK_RANGE);
+      for (const n of nodes) {
+        const dx = n.x - w.x, dy = n.y - w.y, d = Math.hypot(dx, dy);
+        if (d < r0 || d >= w.r || d < .1) continue;
+        n.vx += dx / d * SHOCK_KICK * fall; n.vy += dy / d * SHOCK_KICK * fall;
+        n.act = Math.max(n.act, fall * .8);
+        for (const e of n.adj) e.act = Math.max(e.act, fall * .6);
+      }
+    }
+    waves = waves.filter(w => w.r < SHOCK_RANGE);
     for (const n of nodes) {
       let fx = (n.hx - n.x) * 40, fy = (n.hy - n.y) * 40;  // Feder zurück an den Platz
       if (motion() && near) {
@@ -160,6 +181,12 @@
       ctx.fillStyle = accent(.45 + p.s * .55);
       ctx.beginPath(); ctx.arc(x, y, 1.2 + p.s * 1.2, 0, Math.PI * 2); ctx.fill();
     }
+    for (const w of waves) {  // Wellenfront als feiner, ausblendender Ring
+      const fall = 1 - w.r / SHOCK_RANGE;
+      ctx.strokeStyle = accent(fall * fall * .35);
+      ctx.lineWidth = 1 + fall * 2;
+      ctx.beginPath(); ctx.arc(w.x, w.y, w.r, 0, Math.PI * 2); ctx.stroke();
+    }
     for (const n of nodes) {
       const glow = glowAt(n.x, n.y);
       const r = n.r + n.act * 2 + glow * .6;
@@ -190,12 +217,13 @@
     pointer.x = e.clientX; pointer.y = e.clientY; pointer.seen = performance.now();
     if (motion()) kick(); else draw();
   }, { passive: true });
+  window.addEventListener("pointerdown", e => { if (e.button === 0) shock(e.clientX, e.clientY); }, { passive: true });
   document.addEventListener("pointerleave", () => { pointer.x = pointer.y = -1e4; draw(); });
   let resizeTimer;
   window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { build(); draw(); }, 120); });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) kick(); });
   new MutationObserver(() => { readColors(); draw(); }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-  reduced.addEventListener("change", () => { pulses = []; draw(); });
+  reduced.addEventListener("change", () => { pulses = []; waves = []; draw(); });
 
   readColors();
   build();
