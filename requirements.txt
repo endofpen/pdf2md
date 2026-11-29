@@ -8,3 +8,6 @@ markitdown[docx,pptx,xlsx,xls,outlook]>=0.1.2
 # OCR für gescannte Seiten / Text in Bildern (ohne Tesseract-Installation)
 rapidocr>=3.0
 onnxruntime>=1.17
+# lxml 6.2.0 bricht die Word-Umwandlung (markitdown: "Could not find the body element");
+# Grenze wieder entfernen, sobald eine neuere Version mit tests/smoke_test.py durchläuft
+lxml<6.2
