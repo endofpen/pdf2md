@@ -6,7 +6,7 @@ const store = {
   set(k, v) { try { localStorage.setItem("pdf2md." + k, JSON.stringify(v)); } catch {} },
 };
 
-let info = { file_types: [], folder_mode: false };
+let info = { file_types: [] };  // folder_mode fehlt, solange der Server nicht geantwortet hat
 let mode = "upload";
 let files = [];
 let pollTimer = null;
@@ -77,7 +77,12 @@ applyTheme(store.get("theme", "system"));
 
 // ------------------------------------------------------------------ Start
 async function init() {
-  try { info = await api("api/info"); } catch {}
+  // Der Server kann gerade (neu) starten: kurz weiter versuchen statt still mit leeren Werten weiterzumachen
+  for (let i = 0; ; i++) {
+    try { info = await api("api/info"); break; }
+    catch { if (i >= 20) { toast("pdf2md antwortet nicht. Läuft start.bat noch? Dann die Seite neu laden."); break; } }
+    await new Promise(r => setTimeout(r, 500));
+  }
   for (const t of info.file_types) for (const e of t.extensions) EXT_TYPE[e] = t.id;
   const exts = info.file_types.flatMap(t => t.extensions);
   $("#file").accept = exts.join(",");
@@ -94,7 +99,7 @@ async function init() {
   $$("#types input").forEach(i => i.onchange = () => { store.set("types", selectedTypes()); scheduleScan(0); });
 
   $("#folder-path").value = store.get("folder", "");
-  if (!info.folder_mode) {
+  if (info.folder_mode === false) {
     $("#folder-disabled").hidden = false;
     $("#folder-path").disabled = $("#browse").disabled = true;
   }
