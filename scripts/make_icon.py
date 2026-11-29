@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Erzeugt aus packaging/icon.svg (und icon-small.svg für 16 bis 32 px) die Icon-Dateien:
+"""Erzeugt aus packaging/icon.svg die Icon-Dateien:
 
-    packaging/windows/pdf2md.ico   für die Exe, Verknüpfungen und das Installationsprogramm
     app/static/icon-192.png        für Browser und „Zum Startbildschirm hinzufügen“
+    packaging/icon-256.png         große Fassung (z. B. für GitHub)
 
 Nur nötig, wenn sich das Icon ändert; die Ergebnisse liegen im Repository. Gezeichnet wird mit
 einem installierten Chrome/Chromium (headless), weil nur ein Browser die SVG-Verläufe vollständig
-kann; zusammengesetzt wird die .ico mit Pillow.
+kann; zugeschnitten wird mit Pillow.
 
     python scripts/make_icon.py
 """
@@ -22,7 +22,6 @@ from pathlib import Path
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
-SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
 CHROMES = (
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     "/Applications/Chromium.app/Contents/MacOS/Chromium",
@@ -53,22 +52,13 @@ def render(svg: Path, size: int, out: Path, browser: str, tmp: Path) -> None:
 
 def main() -> None:
     browser = chrome()
-    big, small = ROOT / "packaging" / "icon.svg", ROOT / "packaging" / "icon-small.svg"
+    svg = ROOT / "packaging" / "icon.svg"
     with tempfile.TemporaryDirectory() as t:
         tmp = Path(t)
-        images = []
-        for size in SIZES:
-            out = tmp / f"{size}.png"
-            render(small if size <= 32 else big, size, out, browser, tmp)
-            images.append(Image.open(out).convert("RGBA").crop((0, 0, size, size)))
-        ico = ROOT / "packaging" / "windows" / "pdf2md.ico"
-        ico.parent.mkdir(parents=True, exist_ok=True)
-        images[-1].save(ico, format="ICO", sizes=[(s, s) for s in SIZES], append_images=images[:-1])
-        render(big, 192, tmp / "192.png", browser, tmp)
-        Image.open(tmp / "192.png").convert("RGBA").crop((0, 0, 192, 192)).save(ROOT / "app" / "static" / "icon-192.png", optimize=True)
-        images[-1].save(ROOT / "packaging" / "icon-256.png", optimize=True)
-    print(f"ok: {ico.relative_to(ROOT)}, app/static/icon-192.png, packaging/icon-256.png")
-
+        for size, dest in ((192, ROOT / "app" / "static" / "icon-192.png"), (256, ROOT / "packaging" / "icon-256.png")):
+            render(svg, size, tmp / f"{size}.png", browser, tmp)
+            Image.open(tmp / f"{size}.png").convert("RGBA").crop((0, 0, size, size)).save(dest, optimize=True)
+    print("ok: app/static/icon-192.png, packaging/icon-256.png")
 
 if __name__ == "__main__":
     main()

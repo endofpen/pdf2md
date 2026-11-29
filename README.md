@@ -41,18 +41,14 @@ eigenen Dokumenten anzureichern. Läuft **komplett offline**.
 
 ## Starten
 
-### Ohne Internet (Offline-Paket) – empfohlen
+### Windows: ZIP herunterladen – empfohlen
 
-Unter **Releases** gibt es zwei Varianten für Windows 10/11, beide mit portablem Python und allen
-Abhängigkeiten, ohne Internet und ohne Administratorrechte:
+Unter **Releases** **`pdf2md-offline-windows-x64.zip`** herunterladen, entpacken und
+**`pdf2md\start.bat`** doppelklicken. Die ZIP enthält ein eigenes Python und alle Abhängigkeiten:
+kein Internet, keine Installation, keine Administratorrechte – läuft auch vom USB-Stick.
 
-- **`pdf2md-setup-windows-x64.exe`** ausführen: installiert pdf2md mit Eintrag im Startmenü (auf
-  Wunsch auch auf dem Desktop) und lässt sich unter „Apps“ wieder entfernen.
-- **`pdf2md-offline-windows-x64.zip`** entpacken und **`pdf2md.exe`** doppelklicken, z. B. vom USB-Stick.
-
-pdf2md öffnet sich im Browser und legt ein Symbol in den Infobereich der Taskleiste: Klick darauf
-öffnet pdf2md wieder, Rechtsklick → *Beenden* beendet es. Pakete für Linux, macOS und Docker lassen
-sich mit `scripts/build_offline.py` selbst bauen.
+pdf2md öffnet sich im Browser. Beenden durch Schließen des Konsolenfensters. Pakete für Linux,
+macOS und Docker lassen sich mit `scripts/build_offline.py` selbst bauen.
 Details: **[OFFLINE.md](OFFLINE.md)**.
 
 ### Aus dem Quellcode (Python 3.11+ und Internet beim ersten Start)
