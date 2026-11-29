@@ -79,40 +79,16 @@ applyTheme(store.get("theme", "system"));
 (() => {
   const net = window.pdf2mdNet, panel = $("#net-settings"), toggle = $("#net-toggle");
   if (!net || !panel.showPopover) { toggle.hidden = true; return; }  // ohne Netz oder Popover-API: kein Knopf
-  const ranges = $$(".net-range input");
-  const pct = (k, v) => `${Math.round(v / net.DEFAULTS[k] * 100)} %`;
-  const label = {
-    kick: v => v ? pct("kick", v) : "aus",
-    range: v => `${v} px`,
-    speed: v => pct("speed", v),
-    push: v => v ? `${v} px` : "aus",
-  };
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   function render() {
     const s = net.settings();
     $("#net-show").checked = s.show;
-    $("#net-shock").checked = s.shock;
-    $("#net-motion").disabled = !s.show || reduced.matches;
+    $("#net-auto").checked = s.auto;
+    $("#net-auto").disabled = !s.show || reduced.matches;
     $("#net-reduced").hidden = !reduced.matches;
-    for (const r of ranges) {
-      r.value = s[r.dataset.key];
-      r.disabled = r.closest("[data-shock]") ? !s.shock : false;
-      r.style.setProperty("--fill", `${(r.value - r.min) / (r.max - r.min) * 100}%`);
-      $(`#${r.id}-out`).textContent = label[r.dataset.key](+r.value);
-    }
   }
-  // Probewelle vom Knopf aus, damit man die Einstellung sofort sieht
-  function demo() {
-    const b = toggle.getBoundingClientRect();
-    net.shock(b.left + b.width / 2, b.top + b.height / 2);
-  }
-  $("#net-show").onchange = e => { net.configure({ show: e.target.checked }); render(); if (e.target.checked) demo(); };
-  $("#net-shock").onchange = e => { net.configure({ shock: e.target.checked }); render(); if (e.target.checked) demo(); };
-  for (const r of ranges) {
-    r.oninput = () => { net.configure({ [r.dataset.key]: +r.value }); render(); };
-    r.onchange = () => { if (r.closest("[data-shock]")) demo(); };
-  }
-  $("#net-reset").onclick = () => { net.configure({ ...net.DEFAULTS }); render(); demo(); };
+  $("#net-show").onchange = e => { net.configure({ show: e.target.checked }); render(); };
+  $("#net-auto").onchange = e => { net.configure({ auto: e.target.checked }); render(); };
   panel.addEventListener("toggle", e => toggle.setAttribute("aria-expanded", String(e.newState === "open")));
   reduced.addEventListener("change", render);
   toggle.setAttribute("aria-expanded", "false");

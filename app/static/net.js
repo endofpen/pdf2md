@@ -1,18 +1,16 @@
 "use strict";
 /* Hintergrund: ein wild gewachsenes Netz aus Knoten und Verbindungen, durch das Impulse laufen.
 
-   Impulse gibt es nur, wenn etwas passiert: der Zeiger kommt einem Knoten nahe, beim Laden der
-   Seite einmal, pro umgewandelter Seite und als Welle, wenn eine Umwandlung fertig ist. Ein
-   Mausklick löst eine Schockwelle aus, die Knoten nach außen stößt und aufleuchten lässt. In Ruhe
-   steht das Netz still und rechnet nicht. Bei „Bewegung reduzieren“ bleibt es stehen, nur das
-   Aufleuchten in Zeigernähe bleibt.
-
-   Der Zeiger wird am ganzen Fenster verfolgt, also auch über den (durchscheinenden) Flächen.
+   Das Netz löst von selbst aus: in unregelmäßigen Abständen leuchtet ein zufälliger Knoten auf und
+   schickt Impulse durch seine Verbindungen. Dazu Impulse beim Laden der Seite, pro umgewandelter
+   Seite und als Welle, wenn eine Umwandlung fertig ist. Zwischendurch steht das Netz still und
+   rechnet nicht.
+   Bei „Bewegung reduzieren“ bleibt es ganz stehen.
 
    Einstellbar in der Oberfläche (Knopf „Netz“ in der Kopfzeile), gespeichert unter pdf2md.net.
 
    Schnittstelle für app.js (window.pdf2mdNet): progress(job.progress), burst(), pulse(),
-   shock(x, y), settings(), configure(änderungen), DEFAULTS. */
+   settings(), configure(änderungen), DEFAULTS. */
 (() => {
   const canvas = document.getElementById("net");
   const ctx = canvas && canvas.getContext && canvas.getContext("2d");
@@ -20,17 +18,20 @@
 
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   const motion = () => !reduced.matches && cfg.show;
-  const GLOW = 190, FIRE = 22, MAX_PULSES = 360;
-  // push: Ausweichen vor dem Zeiger (px); kick: Stoß der Schockwelle (px/s); range: px; speed: px/s
-  const DEFAULTS = Object.freeze({ show: true, shock: true, kick: 420, range: 650, speed: 750, push: 150 });
+  const MAX_PULSES = 360;
+  const PAUSE_MIN = 1500, PAUSE_MAX = 6000;  // ms zwischen zwei Impulsen, jedes Mal neu gewürfelt
+  // show: Netz anzeigen; auto: Impulse von selbst
+  const DEFAULTS = Object.freeze({ show: true, auto: true });
   const KEY = "pdf2md.net";
   let cfg = { ...DEFAULTS };
-  try { Object.assign(cfg, JSON.parse(localStorage.getItem(KEY)) || {}); } catch {}
+  try {
+    const saved = JSON.parse(localStorage.getItem(KEY)) || {};
+    for (const k of Object.keys(DEFAULTS)) if (k in saved) cfg[k] = saved[k];
+  } catch {}
 
   let W = 0, H = 0, dpr = 1;
-  let nodes = [], edges = [], pulses = [], waves = [];
+  let nodes = [], edges = [], pulses = [];
   let colors = {};
-  const pointer = { x: -1e4, y: -1e4, seen: 0 };
   let raf = 0, last = 0;
 
   // ---------------------------------------------------------------- Aufbau
@@ -57,7 +58,7 @@
     dpr = Math.min(window.devicePixelRatio || 1, 2);
     W = window.innerWidth; H = window.innerHeight;
     canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
-    nodes = []; edges = []; pulses = []; waves = [];
+    nodes = []; edges = []; pulses = [];
     const rand = rng(Math.round(W / 80) * 7919 + Math.round(H / 80));
     // dicht: etwa ein Knoten auf 80 × 80 px (1440 × 900: rund 200), auf dem Handy etwa 50
     const count = Math.max(48, Math.min(320, Math.round(W * H / 6400)));
@@ -109,10 +110,10 @@
     for (let i = 0; i < 3; i++) setTimeout(() => pulse(.85), 300 + i * 200);
   }
 
-  function shock(x, y) {  // Mausklick: Ring, der sich vom Klickpunkt ausbreitet
-    if (!motion() || !cfg.shock || !nodes.length) return;
-    waves.push({ x, y, r: 0 });
-    kick();
+  // ein zufälliger Knoten leuchtet auf; der nächste Termin wird jedes Mal neu gewürfelt
+  function autoPulse() {
+    if (cfg.auto && !document.hidden) pulse(.6 + Math.random() * .35);
+    setTimeout(autoPulse, PAUSE_MIN + Math.random() * (PAUSE_MAX - PAUSE_MIN));
   }
 
   let lastProgress = "";
@@ -124,28 +125,9 @@
 
   // ---------------------------------------------------------------- Bewegung
   function step(dt) {
-    let busy = pulses.length > 0 || waves.length > 0;
-    const near = performance.now() - pointer.seen < 1200;
-    for (const w of waves) {  // Knoten, die die Wellenfront in diesem Schritt überstreicht, bekommen einen Stoß
-      const r0 = w.r;
-      w.r += cfg.speed * dt;
-      const fall = Math.max(0, 1 - w.r / cfg.range);
-      for (const n of nodes) {
-        const dx = n.x - w.x, dy = n.y - w.y, d = Math.hypot(dx, dy);
-        if (d < r0 || d >= w.r || d < .1) continue;
-        n.vx += dx / d * cfg.kick * fall; n.vy += dy / d * cfg.kick * fall;
-        n.act = Math.max(n.act, fall * .8);
-        for (const e of n.adj) e.act = Math.max(e.act, fall * .6);
-      }
-    }
-    waves = waves.filter(w => w.r < cfg.range);
+    let busy = pulses.length > 0;
     for (const n of nodes) {
-      let fx = (n.hx - n.x) * 40, fy = (n.hy - n.y) * 40;  // Feder zurück an den Platz
-      if (motion() && near) {
-        const dx = n.x - pointer.x, dy = n.y - pointer.y, d = Math.hypot(dx, dy);
-        if (d < cfg.push && d > .1) { const f = (1 - d / cfg.push) ** 2 * 850; fx += dx / d * f; fy += dy / d * f; }
-        if (d < FIRE && n.act < .15) fire(n, .9);
-      }
+      const fx = (n.hx - n.x) * 40, fy = (n.hy - n.y) * 40;  // Feder zurück an den Platz
       n.vx = (n.vx + fx * dt) * Math.pow(.004, dt);
       n.vy = (n.vy + fy * dt) * Math.pow(.004, dt);
       n.x += n.vx * dt; n.y += n.vy * dt;
@@ -161,7 +143,7 @@
       return true;
     });
     for (const p of arrived) if (p.to.act < p.s * .6) fire(p.to, p.s * .72, p.from);
-    return busy || near;
+    return busy;
   }
 
   // ---------------------------------------------------------------- Zeichnen
@@ -170,12 +152,9 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
     const base = colors.dark ? .2 : .16;
-    const glowAt = (x, y) => Math.max(0, 1 - Math.hypot(x - pointer.x, y - pointer.y) / GLOW);
     ctx.lineCap = "round";
     for (const e of edges) {
-      // Verbindungen in Zeigernähe leuchten auf (auch bei reduzierter Bewegung, das ist keine Bewegung)
-      const glow = glowAt((e.a.x + e.b.x) / 2, (e.a.y + e.b.y) / 2);
-      ctx.strokeStyle = accent(base + glow * glow * .4 + e.act * .5);
+      ctx.strokeStyle = accent(base + e.act * .5);
       ctx.lineWidth = .8 + e.act * .9;
       ctx.beginPath(); ctx.moveTo(e.a.x, e.a.y); ctx.lineTo(e.b.x, e.b.y); ctx.stroke();
     }
@@ -188,26 +167,21 @@
       ctx.fillStyle = accent(.45 + p.s * .55);
       ctx.beginPath(); ctx.arc(x, y, 1.2 + p.s * 1.2, 0, Math.PI * 2); ctx.fill();
     }
-    for (const w of waves) {  // Wellenfront als feiner, ausblendender Ring
-      const fall = 1 - w.r / cfg.range;
-      ctx.strokeStyle = accent(fall * fall * .35);
-      ctx.lineWidth = 1 + fall * 2;
-      ctx.beginPath(); ctx.arc(w.x, w.y, w.r, 0, Math.PI * 2); ctx.stroke();
-    }
     for (const n of nodes) {
-      const glow = glowAt(n.x, n.y);
-      const r = n.r + n.act * 2 + glow * .6;
-      if (n.act > .05 || (n.hub && glow > .2)) {
-        ctx.fillStyle = accent(Math.max(n.act, n.hub ? glow * .6 : 0) * .16);
+      const r = n.r + n.act * 2;
+      if (n.act > .05) {
+        ctx.fillStyle = accent(n.act * .16);
         ctx.beginPath(); ctx.arc(n.x, n.y, r * 3.4, 0, Math.PI * 2); ctx.fill();
       }
-      ctx.fillStyle = accent((n.hub ? .42 : .3) + glow * .4 + n.act * .6);
+      ctx.fillStyle = accent((n.hub ? .42 : .3) + n.act * .6);
       ctx.beginPath(); ctx.arc(n.x, n.y, r, 0, Math.PI * 2); ctx.fill();
     }
   }
 
   function frame(t) {
-    const dt = Math.min(.05, (t - last) / 1000 || .016);
+    // der Zeitstempel des ersten Bilds liegt oft vor dem performance.now() aus kick(): nie negativ,
+    // sonst wächst die Aktivierung statt abzuklingen und Radien werden negativ (arc() wirft)
+    const dt = Math.min(.05, Math.max(0, (t - last) / 1000));
     last = t;
     const busy = step(dt);
     draw();
@@ -220,24 +194,16 @@
   }
 
   // ---------------------------------------------------------------- Ereignisse
-  window.addEventListener("pointermove", e => {
-    pointer.x = e.clientX; pointer.y = e.clientY; pointer.seen = performance.now();
-    if (motion()) kick(); else draw();
-  }, { passive: true });
-  // nicht im Einstell-Panel: dort löst das Loslassen eines Reglers die Probewelle aus
-  window.addEventListener("pointerdown", e => { if (e.button === 0 && !e.target.closest?.("#net-settings")) shock(e.clientX, e.clientY); }, { passive: true });
-  document.addEventListener("pointerleave", () => { pointer.x = pointer.y = -1e4; draw(); });
   let resizeTimer;
   window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { build(); draw(); }, 120); });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) kick(); });
   new MutationObserver(() => { readColors(); draw(); }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-  reduced.addEventListener("change", () => { pulses = []; waves = []; draw(); });
+  reduced.addEventListener("change", () => { pulses = []; draw(); });
 
   function configure(changes) {  // aus der Oberfläche: übernehmen, speichern, sofort anwenden
     cfg = { ...cfg, ...changes };
     try { localStorage.setItem(KEY, JSON.stringify(cfg)); } catch {}
     canvas.hidden = !cfg.show;
-    if (!cfg.shock) waves = [];
     if (cfg.show) { draw(); kick(); }
   }
 
@@ -246,5 +212,6 @@
   build();
   draw();
   intro();
-  window.pdf2mdNet = { progress, burst, pulse, shock, configure, settings: () => ({ ...cfg }), DEFAULTS };
+  setTimeout(autoPulse, 2000);
+  window.pdf2mdNet = { progress, burst, pulse, configure, settings: () => ({ ...cfg }), DEFAULTS };
 })();

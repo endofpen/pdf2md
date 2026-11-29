@@ -101,28 +101,8 @@
     <button type="button" class="icon-btn" popovertarget="net-settings" popovertargetaction="hide" aria-label="Schließen"><svg class="ic"><use href="#i-x"/></svg></button>
   </div>
   <label class="switch"><input type="checkbox" id="net-show"><span class="track"></span><span>Netz anzeigen</span></label>
-  <fieldset id="net-motion" class="net-group">
-    <legend class="sr-only">Bewegung</legend>
-    <label class="switch"><input type="checkbox" id="net-shock"><span class="track"></span><span>Schockwelle beim Klicken<small>Lass einen Regler los, um sie auszuprobieren.</small></span></label>
-    <div class="net-range" data-shock>
-      <label for="net-kick">Stärke</label><output for="net-kick" id="net-kick-out"></output>
-      <input type="range" id="net-kick" data-key="kick" min="0" max="1260" step="21">
-    </div>
-    <div class="net-range" data-shock>
-      <label for="net-range">Reichweite</label><output for="net-range" id="net-range-out"></output>
-      <input type="range" id="net-range" data-key="range" min="200" max="1600" step="50">
-    </div>
-    <div class="net-range" data-shock>
-      <label for="net-speed">Tempo</label><output for="net-speed" id="net-speed-out"></output>
-      <input type="range" id="net-speed" data-key="speed" min="150" max="2250" step="37.5">
-    </div>
-    <div class="net-range">
-      <label for="net-push">Ausweichen vor dem Zeiger</label><output for="net-push" id="net-push-out"></output>
-      <input type="range" id="net-push" data-key="push" min="0" max="320" step="10">
-    </div>
-  </fieldset>
+  <label class="switch"><input type="checkbox" id="net-auto"><span class="track"></span><span>Impulse<small>Knoten und Verbindungen leuchten von selbst auf, in unregelmäßigen Abständen.</small></span></label>
   <p id="net-reduced" class="net-note" hidden>Dein System bittet um weniger Bewegung, deshalb bleibt das Netz still.</p>
-  <button type="button" id="net-reset" class="link">Standard wiederherstellen</button>
 </div>
 
 <main class="page" id="view-convert">

@@ -396,4 +396,12 @@ def healthz() -> dict:
     return {"ok": True}
 
 
-app.mount("/", StaticFiles(directory=BASE_DIR / "static", html=True), name="static")
+class _Static(StaticFiles):
+    def file_response(self, *args, **kwargs):
+        resp = super().file_response(*args, **kwargs)
+        # Browser fragt jedes Mal nach (meist 304): nach einem Update nie mehr alte app.js/net.js/style.css
+        resp.headers.setdefault("Cache-Control", "no-cache")
+        return resp
+
+
+app.mount("/", _Static(directory=BASE_DIR / "static", html=True), name="static")
