@@ -1,66 +1,74 @@
-# PDF → Markdown
+<div align="center">
 
-Lokale Web-App, die **PDF, Word, PowerPoint, Excel, HTML und E-Mails** in sauberes **Markdown**
-umwandelt – ideal, um lokale LLMs (Ollama, LM Studio, Open WebUI, AnythingLLM, GPT4All …) mit
-eigenen Dokumenten anzureichern. Läuft **komplett offline**.
+<img src="packaging/icon-256.png" alt="pdf2md" width="96">
 
-![Screenshot](docs/screenshot.png)
+# pdf2md
 
-## Was sie kann
+**Dokumente zu sauberem Markdown – für lokale LLMs und RAG. Komplett offline.**
 
-- **Ganze Ordner umwandeln** – inkl. Unterordnern; das Markdown landet **neben der Originaldatei**
-  (`bericht.pdf` → `bericht.md`). Pfad eintippen oder per Ordner-Browser wählen, Dateitypen auswählen.
-  Bereits umgewandelte Dateien werden übersprungen, eigene `.md`-Dateien nie überschrieben.
-- **Dateien hochladen** – mehrere auf einmal, Vorschau, Download als `.md` oder `.zip`
-- **Original daneben:** Bei PDFs steht in der Vorschau links die Original-Seite, rechts das Markdown.
-  Beide Seiten laufen beim Scrollen mit, so fällt sofort auf, wo die Umwandlung danebenliegt.
-- **Markdown bearbeiten:** Fehler direkt in der Vorschau korrigieren und speichern (auch neben dem
-  Original). Download, ZIP und RAG-Abschnitte enthalten danach den korrigierten Stand.
-- **Formate:** PDF, Word (`.docx`), PowerPoint (`.pptx`), Excel (`.xlsx`, `.xls`), HTML, E-Mail
-  (`.eml` inkl. Anhängen, Outlook `.msg`)
-- **Bilder & Grafiken** werden extrahiert – als Dateien (`bericht_images/`), Base64-eingebettet oder weggelassen
-- **OCR** für gescannte Seiten und Text in Bildern (RapidOCR – keine Zusatzinstallation nötig)
-- **Scans per Vision-Modell lesen** (optional): Das Modell liest gescannte Seiten (oder auf Wunsch
-  jede Seite) samt Tabellen, Formeln und Handschrift; ist es nicht erreichbar, übernimmt die
-  eingebaute Texterkennung
-- **Mehrspaltige Seiten und Tabellen:** Eine Layout-Erkennung (PyMuPDF) liest Spalten in der
-  richtigen Reihenfolge und erkennt Tabellen auch ohne Linien, auch auf gescannten Seiten
-- **Metadaten-Kopf** (YAML): Titel, Autor, Datum, Quelle, Seitenzahl – damit das LLM Quellen nennen kann
-- **Seitenmarkierungen** `<!-- Seite 12 -->` / `<!-- Folie 3 -->` – Antworten im Original nachprüfen
-- **Abschnitte für RAG** (`bericht.chunks.jsonl`): an Überschriften geteilt, mit Überschriften-Pfad und Seiten
-- **Tabellen** als Markdown oder HTML (besser bei komplexen Tabellen)
-- **Bildbeschreibungen per Vision-Modell** (optional): lokal mit Ollama oder auf einem eigenen Server
-  (vLLM, NVIDIA NIM, LiteLLM, Firmen-Gateway …) mit URL, Modellname und API-Schlüssel
-- **Passwortgeschützte PDFs**: Passwort angeben oder nachträglich eingeben und erneut versuchen
-- **Fortschritt pro Seite**, Abbrechen, **Verlauf** der letzten Umwandlungen (bleibt nach Neustart erhalten)
-- **Fehlerbericht zum Weitergeben:** Bei Fehlern lädt „Fehlerbericht“ eine Markdown-Datei mit Umgebung,
-  Paketversionen, Fehlermeldungen samt Traceback und Protokoll herunter – ohne Dokumentinhalte und
-  Passwörter, der eigene Benutzerordner wird durch `~` ersetzt. Einfach an ein
-  [GitHub-Issue](https://github.com/endofpen/pdf2md/issues/new) anhängen.
-- **Hell, dunkel oder wie das System** – umschaltbar oben rechts
+PDF · Word · PowerPoint · Excel · HTML · E-Mail → Markdown mit Metadaten, Seitenmarkierungen und RAG-Abschnitten
 
-## Starten
+[![Release](https://img.shields.io/github/v/release/endofpen/pdf2md?label=Release)](https://github.com/endofpen/pdf2md/releases/latest)
+[![Offline-Paket](https://github.com/endofpen/pdf2md/actions/workflows/offline-packages.yml/badge.svg)](https://github.com/endofpen/pdf2md/actions/workflows/offline-packages.yml)
+[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](#macos--linux)
+[![Lizenz](https://img.shields.io/badge/Lizenz-AGPL--3.0-blue)](LICENSE)
 
-### Windows: ZIP herunterladen – empfohlen
+[**Herunterladen**](https://github.com/endofpen/pdf2md/releases/latest) ·
+[Schnellstart](#schnellstart) ·
+[Funktionen](#funktionen) ·
+[Ausgabe](#ausgabe) ·
+[Vision-Modell](#vision-modell-bilder-beschreiben-und-scans-lesen) ·
+[Konfiguration](#konfiguration)
 
-Unter **Releases** **`pdf2md-offline-windows-x64.zip`** herunterladen, entpacken und
-**`pdf2md\start.bat`** doppelklicken. Die ZIP enthält ein eigenes Python und alle Abhängigkeiten:
-kein Internet, keine Installation, keine Administratorrechte – läuft auch vom USB-Stick.
+<img src="docs/screenshot.png" alt="Screenshot der pdf2md-Oberfläche" width="900">
 
-pdf2md öffnet sich im Browser. Beenden durch Schließen des Konsolenfensters. Pakete für Linux,
-macOS und Docker lassen sich mit `scripts/build_offline.py` selbst bauen.
-Details: **[OFFLINE.md](OFFLINE.md)**.
+</div>
 
-### Aus dem Quellcode (Python 3.11+ und Internet beim ersten Start)
+## Warum pdf2md?
 
-| System | Start |
-|---|---|
-| Windows | `start.bat` doppelklicken |
-| macOS / Linux | `./start.sh` im Terminal |
+Lokale LLMs wie **Ollama, LM Studio, Open WebUI, AnythingLLM oder GPT4All** arbeiten am besten mit
+sauberem Text. pdf2md macht aus deinen Dokumenten genau das: gut strukturiertes Markdown mit
+Überschriften, Tabellen, Bildern und Quellenangaben – lokal auf deinem Rechner, ohne Cloud und
+ohne dass ein Dokument den Rechner verlässt.
 
-Der Browser öffnet sich auf <http://localhost:8000>.
+## Schnellstart
 
-### Docker
+### Windows – ohne Installation
+
+1. **[`pdf2md-offline-windows-x64.zip`](https://github.com/endofpen/pdf2md/releases/latest/download/pdf2md-offline-windows-x64.zip)** herunterladen
+2. Entpacken (Rechtsklick → *Alle extrahieren*)
+3. **`pdf2md\start.bat`** doppelklicken
+
+pdf2md öffnet sich im Browser auf <http://localhost:8000>. Die ZIP bringt ein eigenes Python und
+alle Abhängigkeiten mit: **kein Internet, keine Installation, keine Administratorrechte** – läuft
+auch vom USB-Stick. Beenden durch Schließen des Konsolenfensters.
+
+> [!NOTE]
+> `start.bat` ist nicht signiert. Warnt Windows SmartScreen: *Weitere Informationen → Trotzdem
+> ausführen*. Ist das vom Administrator gesperrt, vor dem Entpacken in PowerShell
+> `Unblock-File "$env:USERPROFILE\Downloads\pdf2md-offline-windows-x64.zip"` ausführen.
+
+### macOS / Linux
+
+```bash
+git clone https://github.com/endofpen/pdf2md.git   # oder „Code → Download ZIP“
+cd pdf2md
+./start.sh
+```
+
+Braucht beim ersten Start **Python 3.11+** (oder [uv](https://docs.astral.sh/uv/)) und Internet;
+danach läuft pdf2md offline. Offline-Pakete für Linux und macOS lassen sich selbst bauen, siehe
+**[OFFLINE.md](OFFLINE.md)**.
+
+<details>
+<summary><b>Weitere Startarten: Quellcode unter Windows, Docker, Kommandozeile</b></summary>
+
+#### Aus dem Quellcode (Windows)
+
+Mit installiertem Python 3.11+: `start.bat` im Repo doppelklicken. Beim ersten Start wird eine
+virtuelle Umgebung eingerichtet (Internet nötig).
+
+#### Docker
 
 In `docker-compose.yml` den Ordner mit deinen Dokumenten eintragen (Standard: `./dokumente`), dann:
 
@@ -71,7 +79,7 @@ docker compose up -d
 Im Ordner-Modus der Oberfläche `/dokumente` wählen – die Markdown-Dateien erscheinen direkt neben
 deinen Originalen. Ein Offline-Image baut `python scripts/build_offline.py --only-docker`.
 
-### Kommandozeile
+#### Kommandozeile
 
 ```bash
 # ganzen Ordner umwandeln, Markdown neben die Originale (nur neue/geänderte Dateien)
@@ -84,8 +92,29 @@ python -m app.cli /daten/handbuecher --types all --force
 python -m app.cli bericht.pdf folien.pptx -o ausgabe/
 ```
 
-Im Offline-Paket statt `python` das mitgelieferte nutzen: `python/bin/python3 -m app.cli …`
-(Windows: `python\python.exe -m app.cli …`). Alle Optionen: `--help`.
+Im Offline-Paket statt `python` das mitgelieferte nutzen: `python\python.exe -m app.cli …`
+(Linux/macOS: `python/bin/python3 -m app.cli …`). Alle Optionen: `--help`.
+
+</details>
+
+## Funktionen
+
+| Funktion | Was sie bringt |
+|---|---|
+| 📂 **Ganze Ordner** | Inkl. Unterordnern; das Markdown landet neben dem Original (`bericht.pdf` → `bericht.md`). Bereits umgewandelte Dateien werden übersprungen, eigene `.md`-Dateien nie überschrieben. |
+| ⬆️ **Dateien hochladen** | Mehrere auf einmal, Vorschau, Download als `.md` oder `.zip`. |
+| 📄 **Viele Formate** | PDF, Word (`.docx`), PowerPoint (`.pptx`), Excel (`.xlsx`, `.xls`), HTML, E-Mail (`.eml` inkl. Anhängen, Outlook `.msg`). |
+| 🔍 **OCR** | Gescannte Seiten und Text in Bildern per RapidOCR – ohne Zusatzinstallation. |
+| 🧭 **Layout-Erkennung** | Mehrspaltige Seiten in der richtigen Reihenfolge, Tabellen auch ohne Linien und auf Scans (PyMuPDF). |
+| 👁️ **Vision-Modell** *(optional)* | Liest Scans samt Tabellen, Formeln und Handschrift und beschreibt Bilder – lokal mit Ollama oder über einen eigenen Server. |
+| ↔️ **Original daneben** | Bei PDFs links die Original-Seite, rechts das Markdown, beide scrollen mit. |
+| ✏️ **Markdown bearbeiten** | Fehler direkt in der Vorschau korrigieren und speichern; Download, ZIP und RAG-Abschnitte übernehmen den korrigierten Stand. |
+| 🧩 **Für RAG gemacht** | YAML-Metadaten (Titel, Autor, Datum, Quelle), Seitenmarkierungen `<!-- Seite 12 -->`, Abschnitte als `.chunks.jsonl` mit Überschriften-Pfad und Seiten. |
+| 🖼️ **Bilder & Tabellen** | Bilder als Dateien, Base64 oder weggelassen; Tabellen als Markdown oder HTML. |
+| 🔒 **Passwortgeschützte PDFs** | Passwort angeben oder nachträglich eingeben und erneut versuchen. |
+| 📊 **Fortschritt & Verlauf** | Fortschritt pro Seite, Abbrechen, Verlauf bleibt nach Neustart erhalten. |
+| 🐞 **Fehlerbericht** | Ein Klick erzeugt eine Markdown-Datei mit Umgebung, Versionen und Traceback – ohne Dokumentinhalte und Passwörter. Einfach an ein [Issue](https://github.com/endofpen/pdf2md/issues/new) hängen. |
+| 🌓 **Hell & dunkel** | Hell, dunkel oder wie das System. |
 
 ## Ausgabe
 
@@ -125,31 +154,42 @@ Eine Zeile in `bericht.chunks.jsonl`:
 {"id": "bericht.pdf#4", "source": "bericht.pdf", "chunk": 4, "headings": ["Finanzen", "Umsatz"], "page_start": 5, "page_end": 6, "text": "## Umsatz\n\n…"}
 ```
 
+### Tipps für LLM-Nutzung
+
+- **Bilder als Dateien** ist der beste Standard; Base64-Einbettung bläht Dateien stark auf.
+- Text-LLMs können Bilder nicht lesen – für Diagramme und Fotos die **Bildbeschreibung** aktivieren.
+- **Abschnitte (JSONL)** sind für eigene RAG-Pipelines gedacht; Open WebUI oder AnythingLLM lesen
+  die `.md`-Dateien direkt und teilen selbst.
+- **Kopf-/Fußzeilen entfernen** reduziert Rauschen, kann bei ungewöhnlichen Layouts aber echten Inhalt erwischen.
+
 ## Vision-Modell: Bilder beschreiben und Scans lesen
 
 Ein Vision-Modell kann zwei Dinge übernehmen, beide unter **Optionen**:
 
-- **Bilder beschreiben** anhaken: Unter jedem Bild landet ein Block `> **Bildbeschreibung:** …`.
+- **Bilder beschreiben:** Unter jedem Bild landet ein Block `> **Bildbeschreibung:** …`.
 - **Texterkennung → Gelesen von:** *Vision-Modell, nur Scans* schickt gescannte Seiten als Bild ans
-  Modell, das sie als Markdown abliest (Lesereihenfolge bei Spalten, Tabellen, Formeln als LaTeX,
-  Handschrift). *Vision-Modell, alle Seiten* macht das für jede Seite, etwa bei sehr komplexen
-  Tabellen. Normale Seiten mit echtem Text bleiben sonst beim schnellen, eingebauten Weg. Antwortet
-  das Modell nicht, liest die eingebaute Texterkennung weiter und das Ergebnis nennt die Seite.
-  Nur für PDFs; Bilder auf vom Modell gelesenen Seiten werden kurz als `[Abbildung: …]` beschrieben.
+  Modell, das sie als Markdown abliest (Spalten, Tabellen, Formeln als LaTeX, Handschrift).
+  *Vision-Modell, alle Seiten* macht das für jede Seite. Antwortet das Modell nicht, liest die
+  eingebaute Texterkennung weiter. Nur für PDFs.
 
-**Modell auf einem Server (Firma, Rechenzentrum, Cloud).** Fast alle Server sprechen die
-OpenAI-kompatible API: vLLM, NVIDIA NIM, LiteLLM, Open WebUI, LM Studio, llama.cpp und die meisten
-Firmen-Gateways. Gebraucht werden dieselben Angaben wie z. B. für OpenCode: Adresse (Basis-URL,
-meist auf `/v1` endend), Modellname und ggf. API-Schlüssel.
+**Lokal mit Ollama** (Standard): Ollama installieren, ein Vision-Modell laden
+(`ollama pull qwen2.5vl:7b`), fertig.
 
-Unter **Optionen → Modelle verwalten** lassen sich beliebig viele Modelle anlegen.
-**Verbindung testen** schickt ein Testbild (roter Kreis) an das Modell und zeigt dessen Antwort. So
-sieht man sofort, ob Adresse, Schlüssel und Modellname stimmen und ob das Modell überhaupt Bilder
-lesen kann; ein reines Textmodell fällt dabei auf. Getestet werden die Eingaben auch vor dem Speichern.
+**Auf einem Server** (Firma, Rechenzentrum, Cloud): Alles mit OpenAI-kompatibler API funktioniert –
+vLLM, NVIDIA NIM, LiteLLM, Open WebUI, LM Studio, llama.cpp und die meisten Firmen-Gateways.
+Unter **Optionen → Modelle verwalten** Adresse (meist auf `/v1` endend), Modellname und ggf.
+API-Schlüssel eintragen; **Verbindung testen** schickt ein Testbild und zeigt die Antwort.
+
+> [!WARNING]
+> Mit einem Server-Modell verlassen die Bilder den Rechner. Für vertrauliche Dokumente nur Server
+> im eigenen Netz verwenden.
+
+<details>
+<summary><b>Details: Speicherort, API-Schlüssel, feste Vorgabe, Kommandozeile</b></summary>
 
 - Gespeichert wird in `vision-models.json` im Einstellungsordner (Windows `%APPDATA%\pdf2md`,
   macOS `~/Library/Application Support/pdf2md`, Linux `~/.config/pdf2md`, änderbar mit `CONFIG_DIR`).
-  Der Ordner liegt außerhalb des Programms, ein neues Offline-Paket übernimmt die Modelle also.
+  Ein neues Offline-Paket übernimmt die Modelle also.
 - Der API-Schlüssel wird als `Authorization: Bearer …` gesendet und nie wieder angezeigt, auch nicht
   im Protokoll oder Fehlerbericht. Wer die Adresse eines Modells ändert, muss den Schlüssel neu
   eingeben, damit er nie unbemerkt an einen anderen Server geht.
@@ -159,7 +199,7 @@ lesen kann; ein reines Textmodell fällt dabei auf. Getestet werden die Eingaben
 - Kommandozeile: `python -m app.cli bericht.pdf --describe-images --vision-model "Nemotron Firma"`,
   Scans per Modell lesen: `--ocr-engine vision` (oder `vision_all` für jede Seite).
 
-Alternativ lässt sich ein Modell fest in **`pdf2md.env`** neben `start.bat`/`start.sh` eintragen
+Ein Modell lässt sich auch fest in **`pdf2md.env`** neben `start.bat`/`start.sh` eintragen
 (Vorlage: [`pdf2md.env.example`](pdf2md.env.example)), etwa für Docker oder eine zentrale Vorgabe.
 Es erscheint dann als erstes Modell in der Liste:
 
@@ -169,17 +209,16 @@ VISION_MODEL=nemotron-vlm
 VISION_API_KEY=dein-schluessel
 ```
 
-**Lokal mit Ollama** (Standard, wenn nichts eingetragen ist): Ollama installieren, ein
-Vision-Modell laden (`ollama pull qwen2.5vl:7b`), fertig.
-
-Achtung: Mit einem Server-Modell verlassen die Bilder den Rechner. Für vertrauliche Dokumente
-nur Server im eigenen Netz verwenden.
+</details>
 
 ## Konfiguration
 
 Alle Einstellungen gehen als Umgebungsvariable oder als Zeile `NAME=Wert` in der Datei
 `pdf2md.env` neben `start.bat`/`start.sh`. Umgebungsvariablen haben Vorrang; eine andere Datei
 lässt sich mit `PDF2MD_ENV=/pfad/zur/datei` angeben.
+
+<details>
+<summary><b>Alle Einstellungen</b></summary>
 
 | Variable | Standard | Bedeutung |
 |---|---|---|
@@ -204,22 +243,21 @@ lässt sich mit `PDF2MD_ENV=/pfad/zur/datei` angeben.
 | `VISION_SETTINGS` | – | `on`: Modelle auch im Netzwerk-Betrieb in der Oberfläche ändern und testen |
 | `CONFIG_DIR` | Einstellungsordner des Systems | Ablage der in der Oberfläche angelegten Modelle |
 
-**Sicherheit:** Der Ordner-Modus kann Dateien auf dem Rechner lesen und schreiben. Er ist deshalb
-nur aktiv, wenn die App lokal läuft (`127.0.0.1`) oder `FOLDER_ROOTS` gesetzt ist. Damit fremde
-Webseiten im Browser nicht auf die App zugreifen können, nimmt sie nur Anfragen an localhost, an
-IP-Adressen oder an Namen aus `ALLOWED_HOSTS` an (Schutz vor DNS-Rebinding) und lehnt ändernde
-Anfragen ab, die von einer anderen Webseite kommen. Wer die App über einen Namen aufruft
+</details>
+
+### Sicherheit
+
+Der Ordner-Modus kann Dateien auf dem Rechner lesen und schreiben. Er ist deshalb nur aktiv, wenn
+die App lokal läuft (`127.0.0.1`) oder `FOLDER_ROOTS` gesetzt ist. Damit fremde Webseiten im
+Browser nicht auf die App zugreifen können, nimmt sie nur Anfragen an localhost, an IP-Adressen
+oder an Namen aus `ALLOWED_HOSTS` an (Schutz vor DNS-Rebinding) und lehnt ändernde Anfragen ab,
+die von einer anderen Webseite kommen. Wer die App über einen Namen aufruft
 (z. B. `http://nas.local:8000`), trägt diesen in `ALLOWED_HOSTS` ein.
 
-## Tipps für LLM-Nutzung
-
-- **Bilder als Dateien** ist der beste Standard; Base64-Einbettung bläht Dateien stark auf.
-- Text-LLMs können Bilder nicht lesen – für Diagramme und Fotos die **Bildbeschreibung** aktivieren.
-- **Abschnitte (JSONL)** sind für eigene RAG-Pipelines gedacht; Tools wie Open WebUI oder
-  AnythingLLM lesen die `.md`-Dateien direkt und teilen selbst.
-- **Kopf-/Fußzeilen entfernen** reduziert Rauschen, kann bei ungewöhnlichen Layouts aber echten Inhalt erwischen.
-
 ## API
+
+<details>
+<summary><b>Beispiele mit curl</b></summary>
 
 ```bash
 # Upload
@@ -236,9 +274,12 @@ curl -OJ http://localhost:8000/api/jobs/<job_id>/report
 curl -OJ http://localhost:8000/api/report
 ```
 
-## Entwicklung
+</details>
 
-Aufbau und Begriffe stehen in [GLOSSARY.md](GLOSSARY.md). Tests:
+## Mitmachen
+
+Fehler und Ideen gern als [Issue](https://github.com/endofpen/pdf2md/issues) – am besten mit dem
+Fehlerbericht aus der Oberfläche. Aufbau und Begriffe stehen in [GLOSSARY.md](GLOSSARY.md).
 
 ```bash
 python tests/unit_test.py    # schnell, ohne echte Umwandlung: Jobs, Umwandlungsplan, Ergebnisdateien, Optionen
@@ -247,4 +288,4 @@ python tests/smoke_test.py   # wandelt die Beispieldateien in tests/ wirklich um
 
 ## Lizenz
 
-AGPL-3.0 (wie die verwendete Bibliothek [PyMuPDF](https://github.com/pymupdf/PyMuPDF)).
+[AGPL-3.0](LICENSE) – wie die verwendete Bibliothek [PyMuPDF](https://github.com/pymupdf/PyMuPDF).
