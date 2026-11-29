@@ -9,16 +9,23 @@
 
    Der Zeiger wird am ganzen Fenster verfolgt, also auch über den (durchscheinenden) Flächen.
 
-   Schnittstelle für app.js (window.pdf2mdNet): progress(job.progress), burst(), pulse(). */
+   Einstellbar in der Oberfläche (Knopf „Netz“ in der Kopfzeile), gespeichert unter pdf2md.net.
+
+   Schnittstelle für app.js (window.pdf2mdNet): progress(job.progress), burst(), pulse(),
+   shock(x, y), settings(), configure(änderungen), DEFAULTS. */
 (() => {
   const canvas = document.getElementById("net");
   const ctx = canvas && canvas.getContext && canvas.getContext("2d");
   if (!ctx) return;
 
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-  const motion = () => !reduced.matches;
-  const PUSH = 150, GLOW = 190, FIRE = 22, MAX_PULSES = 360;
-  const SHOCK_SPEED = 750, SHOCK_RANGE = 650, SHOCK_KICK = 420;  // px/s, px, Stoß in px/s
+  const motion = () => !reduced.matches && cfg.show;
+  const GLOW = 190, FIRE = 22, MAX_PULSES = 360;
+  // push: Ausweichen vor dem Zeiger (px); kick: Stoß der Schockwelle (px/s); range: px; speed: px/s
+  const DEFAULTS = Object.freeze({ show: true, shock: true, kick: 420, range: 650, speed: 750, push: 150 });
+  const KEY = "pdf2md.net";
+  let cfg = { ...DEFAULTS };
+  try { Object.assign(cfg, JSON.parse(localStorage.getItem(KEY)) || {}); } catch {}
 
   let W = 0, H = 0, dpr = 1;
   let nodes = [], edges = [], pulses = [], waves = [];
@@ -103,7 +110,7 @@
   }
 
   function shock(x, y) {  // Mausklick: Ring, der sich vom Klickpunkt ausbreitet
-    if (!motion() || !nodes.length) return;
+    if (!motion() || !cfg.shock || !nodes.length) return;
     waves.push({ x, y, r: 0 });
     kick();
   }
@@ -121,22 +128,22 @@
     const near = performance.now() - pointer.seen < 1200;
     for (const w of waves) {  // Knoten, die die Wellenfront in diesem Schritt überstreicht, bekommen einen Stoß
       const r0 = w.r;
-      w.r += SHOCK_SPEED * dt;
-      const fall = Math.max(0, 1 - w.r / SHOCK_RANGE);
+      w.r += cfg.speed * dt;
+      const fall = Math.max(0, 1 - w.r / cfg.range);
       for (const n of nodes) {
         const dx = n.x - w.x, dy = n.y - w.y, d = Math.hypot(dx, dy);
         if (d < r0 || d >= w.r || d < .1) continue;
-        n.vx += dx / d * SHOCK_KICK * fall; n.vy += dy / d * SHOCK_KICK * fall;
+        n.vx += dx / d * cfg.kick * fall; n.vy += dy / d * cfg.kick * fall;
         n.act = Math.max(n.act, fall * .8);
         for (const e of n.adj) e.act = Math.max(e.act, fall * .6);
       }
     }
-    waves = waves.filter(w => w.r < SHOCK_RANGE);
+    waves = waves.filter(w => w.r < cfg.range);
     for (const n of nodes) {
       let fx = (n.hx - n.x) * 40, fy = (n.hy - n.y) * 40;  // Feder zurück an den Platz
       if (motion() && near) {
         const dx = n.x - pointer.x, dy = n.y - pointer.y, d = Math.hypot(dx, dy);
-        if (d < PUSH && d > .1) { const f = (1 - d / PUSH) ** 2 * 850; fx += dx / d * f; fy += dy / d * f; }
+        if (d < cfg.push && d > .1) { const f = (1 - d / cfg.push) ** 2 * 850; fx += dx / d * f; fy += dy / d * f; }
         if (d < FIRE && n.act < .15) fire(n, .9);
       }
       n.vx = (n.vx + fx * dt) * Math.pow(.004, dt);
@@ -159,7 +166,7 @@
 
   // ---------------------------------------------------------------- Zeichnen
   function draw() {
-    if (!W) return;
+    if (!W || !cfg.show) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
     const base = colors.dark ? .2 : .16;
@@ -182,7 +189,7 @@
       ctx.beginPath(); ctx.arc(x, y, 1.2 + p.s * 1.2, 0, Math.PI * 2); ctx.fill();
     }
     for (const w of waves) {  // Wellenfront als feiner, ausblendender Ring
-      const fall = 1 - w.r / SHOCK_RANGE;
+      const fall = 1 - w.r / cfg.range;
       ctx.strokeStyle = accent(fall * fall * .35);
       ctx.lineWidth = 1 + fall * 2;
       ctx.beginPath(); ctx.arc(w.x, w.y, w.r, 0, Math.PI * 2); ctx.stroke();
@@ -207,7 +214,7 @@
     raf = busy && !document.hidden ? requestAnimationFrame(frame) : 0;
   }
   function kick() {
-    if (raf || document.hidden) return;
+    if (raf || document.hidden || !cfg.show) return;
     last = performance.now();
     raf = requestAnimationFrame(frame);
   }
@@ -217,7 +224,8 @@
     pointer.x = e.clientX; pointer.y = e.clientY; pointer.seen = performance.now();
     if (motion()) kick(); else draw();
   }, { passive: true });
-  window.addEventListener("pointerdown", e => { if (e.button === 0) shock(e.clientX, e.clientY); }, { passive: true });
+  // nicht im Einstell-Panel: dort löst das Loslassen eines Reglers die Probewelle aus
+  window.addEventListener("pointerdown", e => { if (e.button === 0 && !e.target.closest?.("#net-settings")) shock(e.clientX, e.clientY); }, { passive: true });
   document.addEventListener("pointerleave", () => { pointer.x = pointer.y = -1e4; draw(); });
   let resizeTimer;
   window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { build(); draw(); }, 120); });
@@ -225,9 +233,18 @@
   new MutationObserver(() => { readColors(); draw(); }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
   reduced.addEventListener("change", () => { pulses = []; waves = []; draw(); });
 
+  function configure(changes) {  // aus der Oberfläche: übernehmen, speichern, sofort anwenden
+    cfg = { ...cfg, ...changes };
+    try { localStorage.setItem(KEY, JSON.stringify(cfg)); } catch {}
+    canvas.hidden = !cfg.show;
+    if (!cfg.shock) waves = [];
+    if (cfg.show) { draw(); kick(); }
+  }
+
+  canvas.hidden = !cfg.show;
   readColors();
   build();
   draw();
   intro();
-  window.pdf2mdNet = { progress, burst, pulse };
+  window.pdf2mdNet = { progress, burst, pulse, shock, configure, settings: () => ({ ...cfg }), DEFAULTS };
 })();
