@@ -364,8 +364,13 @@ const FILE_STATE = {
 function dirSummary(nDirs, files, total) {
   const chosen = new Set(selectedTypes());
   const conv = files.filter(f => f.type && chosen.has(f.type)).length;
-  const text = `${nDirs} Ordner und ${total} Datei${total === 1 ? "" : "en"}`;
-  return total ? `${text}, davon <strong>${conv}${total > files.length ? "+" : ""} umwandelbar</strong>` : text;
+  // Gezählt wird nur dieser Ordner; Unterordner ganz zu durchsuchen wäre beim Blättern (z. B. durch C:\) zu teuer
+  let text = `In diesem Ordner: ${total} Datei${total === 1 ? "" : "en"}`;
+  if (total) text += `, davon <strong>${conv}${total > files.length ? "+" : ""} umwandelbar</strong>`;
+  if (nDirs) text += $("#recursive").checked
+    ? `. ${nDirs === 1 ? "1 Unterordner wird" : `${nDirs} Unterordner werden`} mit durchsucht.`
+    : `. ${nDirs} Unterordner (nicht einbezogen).`;
+  return text;
 }
 
 // ------------------------------------------------------------------ Umwandeln
