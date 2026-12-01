@@ -847,7 +847,9 @@ function showModel(m, keepProbe = false) {
   $("#m-model").value = m ? m.model : "";
   $("#m-key").value = "";
   $("#m-api").value = m ? m.api : "auto";
-  for (const id of ["m-name", "m-url", "m-model", "m-key", "m-api"]) $("#" + id).disabled = readOnly;
+  $("#m-direct").checked = Boolean(m && m.direct);
+  for (const id of ["m-name", "m-url", "m-model", "m-key", "m-api", "m-direct"]) $("#" + id).disabled = readOnly;
+  renderProxyHint();
   setModelNote();
   renderKeyHint();
   $("#model-delete").hidden = !m || readOnly;
@@ -871,6 +873,14 @@ function setModelNote(text, isError = false) {
   note.classList.toggle("err", isError);
 }
 
+function renderProxyHint() {
+  const m = currentModel;
+  const base = "Für Server im Firmen- oder Heimnetz, die der Web-Proxy nicht erreicht.";
+  $("#m-direct-hint").textContent = m && m.proxy && !$("#m-direct").checked
+    ? `${base} Zurzeit geht die Verbindung über den Proxy ${m.proxy}.` : base;
+}
+$("#m-direct").addEventListener("change", renderProxyHint);
+
 function renderKeyHint() {
   const hint = $("#m-key-hint");
   const m = currentModel;
@@ -892,6 +902,7 @@ function modelForm() {
   fd.append("url", $("#m-url").value.trim());
   fd.append("model", $("#m-model").value.trim());
   fd.append("api", $("#m-api").value);
+  fd.append("direct", String($("#m-direct").checked));
   if ($("#m-key").value) fd.append("key", $("#m-key").value);
   if (clearKey) fd.append("clear_key", "true");
   if (currentModel) fd.append("id", currentModel.id);

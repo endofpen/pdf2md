@@ -408,6 +408,53 @@ def settings_checks(tmp: Path) -> None:
             del os.environ[k]
 
 
+def proxy_checks() -> None:
+    """Firmen-Proxy, der interne Adressen nicht erreicht: verständliche Meldung, Umgehen per „direct“."""
+    import http.server
+    import threading
+
+    from app import vision
+
+    html = (b'<!DOCTYPE html><html><!-- FileName: index.html --><head><title>Network Error</title></head>'
+            b'<body><h1>Network Error (dns_unresolved_hostname)</h1></body></html>')
+
+    class Proxy(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            self.send_response(502)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(html)
+
+    proxy = http.server.HTTPServer(("127.0.0.1", 0), Proxy)
+    threading.Thread(target=proxy.serve_forever, daemon=True).start()
+    srv = _FakeVisionServer()
+    names = ("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "no_proxy", "NO_PROXY")
+    saved = {k: os.environ.pop(k) for k in names if k in os.environ}
+    os.environ.update({"http_proxy": f"http://127.0.0.1:{proxy.server_port}", "no_proxy": ""})
+    try:
+        base = {"name": "Firma", "url": srv.url + "/v1", "model": "nemotron-vlm", "api": "openai"}
+        m = vision._clean(base, None)
+        via_proxy = vision.test(base)
+        direct = vision.test({**base, "direct": "true"})
+        check("Vision: Proxy wird erkannt und angezeigt", m.public()["proxy"] == f"127.0.0.1:{proxy.server_port}")
+        check("Vision: HTML-Fehlerseite des Proxys wird als solche erklärt",
+              via_proxy["level"] == "error" and "nicht vom Modell-Server" in via_proxy["detail"]
+              and "dns_unresolved_hostname" in via_proxy["detail"] and "Ohne Proxy verbinden" in via_proxy["detail"]
+              and "<html" not in via_proxy["detail"].lower())
+        check("Vision: „Ohne Proxy verbinden“ erreicht den Server direkt",
+              direct["level"] == "ok" and vision._clean({**base, "direct": "true"}, None).direct)
+    finally:
+        for k in names:
+            os.environ.pop(k, None)
+        os.environ.update(saved)
+        proxy.shutdown()
+        srv.close()
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
@@ -417,6 +464,7 @@ def main() -> None:
         plan_checks(tmp)
         job_checks(tmp)
         vision_checks(tmp)
+        proxy_checks()
         settings_checks(tmp)
     if not all(results.values()):
         sys.exit(1)

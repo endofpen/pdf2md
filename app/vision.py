@@ -10,7 +10,7 @@ und Schnittstelle. Zwei Schnittstellen decken praktisch alle Server ab:
 Woher Modelle kommen:
 
 * das Modell aus Umgebungsvariablen bzw. ``pdf2md.env`` (Kennung ``env``, nur lesbar):
-  ``VISION_URL``, ``VISION_MODEL``, ``VISION_API_KEY``, ``VISION_API``. Ohne Angaben ist das
+  ``VISION_URL``, ``VISION_MODEL``, ``VISION_API_KEY``, ``VISION_API``, ``VISION_NO_PROXY``. Ohne Angaben ist das
   ein lokales Ollama mit ``qwen2.5vl:7b``.
 * in der Oberfläche angelegte Modelle, gespeichert in ``<CONFIG_DIR>/vision-models.json``.
 
@@ -66,6 +66,7 @@ class Model:
     model: str
     key: str | None = None
     api: str = "auto"  # auto | openai | ollama
+    direct: bool = False  # True: System-/Umgebungs-Proxy umgehen (Server im Firmennetz)
 
     @property
     def resolved_api(self) -> str:
@@ -84,6 +85,7 @@ class Model:
         source = "saved" if self.editable else ("env" if _env_configured() else "builtin")
         return {"id": self.id, "name": self.name, "url": self.url, "host": host, "model": self.model,
                 "api": self.api, "resolved_api": self.resolved_api, "key_set": bool(self.key),
+                "direct": self.direct, "proxy": system_proxy(self.url),
                 "editable": self.editable, "source": source}
 
 
@@ -120,8 +122,10 @@ def _env_model() -> Model:
     configured = bool(url or os.getenv("VISION_MODEL", "").strip() or key)
     if not url:
         url = "http://localhost:1234/v1" if api == "openai" else "http://localhost:11434"
+    direct = os.getenv("VISION_NO_PROXY", "").strip().lower() in ("1", "true", "on", "yes")
     return Model(id=ENV_ID, name="Aus pdf2md.env" if configured else "Ollama auf diesem Rechner",
-                 url=url, model=os.getenv("VISION_MODEL", "").strip() or "qwen2.5vl:7b", key=key, api=api)
+                 url=url, model=os.getenv("VISION_MODEL", "").strip() or "qwen2.5vl:7b", key=key, api=api,
+                 direct=direct)
 
 
 def _env_configured() -> bool:
@@ -181,8 +185,9 @@ def _clean(fields: dict, current: Model | None) -> Model:
             key = current.key
         elif current.key:
             raise VisionError("Die Adresse wurde geändert. Bitte den API-Schlüssel erneut eingeben.")
+    direct = str(fields.get("direct") or "").strip().lower() in ("1", "true", "on", "yes")
     return Model(id=current.id if current else uuid.uuid4().hex[:12], name=name or model, url=url,
-                 model=model, key=key, api=api)
+                 model=model, key=key, api=api, direct=direct)
 
 
 def save(fields: dict, model_id: str | None = None) -> Model:
@@ -218,28 +223,76 @@ def _settings() -> dict:
     }
 
 
-def _post(url: str, payload: dict, timeout: float, key: str | None) -> dict:
+def system_proxy(url: str) -> str | None:
+    """Proxy, den Python für diese Adresse nehmen würde (Umgebungsvariablen bzw. Systemeinstellungen
+    unter macOS/Windows), oder None. Zugangsdaten im Proxy werden nicht angezeigt."""
+    parsed = urlparse(url)
+    if not parsed.hostname:
+        return None
+    try:
+        if urllib.request.proxy_bypass(parsed.hostname):
+            return None
+        proxy = urllib.request.getproxies().get(parsed.scheme)
+    except Exception:
+        return None
+    if not proxy:
+        return None
+    p = urlparse(proxy if "://" in proxy else "http://" + proxy)
+    return f"{p.hostname}:{p.port}" if p.port else (p.hostname or proxy)
+
+
+def _html_summary(body: str) -> str:
+    """Kurztext aus einer HTML-Fehlerseite: Titel bzw. sichtbarer Text statt Quelltext."""
+    m = re.search(r"<title[^>]*>(.*?)</title>", body, re.S | re.I)
+    title = re.sub(r"\s+", " ", m.group(1)).strip() if m else ""
+    text = re.sub(r"<(script|style)\b.*?</\1>|<!--.*?-->|<[^>]+>", " ", body, flags=re.S | re.I)
+    text = re.sub(r"\s+", " ", text).strip()
+    if title and text.startswith(title):
+        text = text[len(title):].strip()
+    return (f"{title} – {text}" if title and text else title or text)[:220].rstrip(" .")
+
+
+def _post(url: str, payload: dict, timeout: float, key: str | None, direct: bool = False) -> dict:
     headers = {"Content-Type": "application/json"}
     if key:
         headers["Authorization"] = f"Bearer {key}"
     req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers, method="POST")
+    # direct: ohne Proxy (leerer ProxyHandler), sonst wie Python es von sich aus macht
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({})) if direct else urllib.request.build_opener()
+    proxy = None if direct else system_proxy(url)
+    via = f" (über den Proxy {proxy})" if proxy else ""
+    bypass_hint = (" Liegt der Server im Firmen- oder Heimnetz, beim Modell „Ohne Proxy verbinden“ einschalten."
+                   if proxy else "")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with opener.open(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode())
     except urllib.error.HTTPError as exc:
-        if exc.code in (401, 403):
+        if exc.code in (401, 403) and not proxy:
             hint = "API-Schlüssel prüfen" if key else "Server verlangt einen API-Schlüssel"
             raise RuntimeError(f"Zugriff verweigert (HTTP {exc.code}) von {url}: {hint}") from exc
-        body = exc.read().decode(errors="replace")[:300]
+        raw = exc.read().decode(errors="replace")
+        is_html = bool(re.search(r"<!doctype html|<html", raw[:2000], re.I))
+        if exc.code == 407:
+            raise RuntimeError(f"Der Proxy {proxy or ''} verlangt eine Anmeldung (HTTP 407).{bypass_hint}") from exc
+        if is_html and (proxy or exc.code in (502, 503, 504)):
+            # HTML statt JSON: die Antwort stammt von einem Proxy/Gateway, nicht vom Modell-Server
+            source = f"vom Proxy {proxy}" if proxy else "von einem Gateway oder Proxy vor dem Server"
+            summary = _html_summary(raw)
+            raise RuntimeError(
+                f"HTTP {exc.code} {source}, nicht vom Modell-Server{': ' + summary if summary else ''}."
+                + (bypass_hint or " Läuft der Modell-Server? Stimmt die Adresse?")) from exc
+        body = (_html_summary(raw) if is_html else raw)[:300]
         if exc.code == 404:
             body += " (Adresse und Modellname prüfen; OpenAI-kompatible Server enden meist auf /v1)"
-        raise RuntimeError(f"HTTP {exc.code} von {url}: {body}") from exc
+        raise RuntimeError(f"HTTP {exc.code} von {url}{via}: {body}") from exc
     except urllib.error.URLError as exc:
-        raise RuntimeError(f"Server {url} nicht erreichbar ({exc.reason})") from exc
+        hint = bypass_hint or (" Falls der Server nur über einen Proxy erreichbar ist, „Ohne Proxy verbinden“ ausschalten."
+                               if direct else "")
+        raise RuntimeError(f"Server {url} nicht erreichbar{via} ({exc.reason}).{hint}") from exc
     except TimeoutError as exc:
-        raise RuntimeError(f"Keine Antwort von {url} innerhalb von {timeout:.0f} s") from exc
+        raise RuntimeError(f"Keine Antwort von {url}{via} innerhalb von {timeout:.0f} s") from exc
     except ValueError as exc:
-        raise RuntimeError(f"Antwort von {url} ist kein JSON. Ist die Adresse richtig?") from exc
+        raise RuntimeError(f"Antwort von {url}{via} ist kein JSON. Ist die Adresse richtig?{bypass_hint}") from exc
 
 
 def _text(content) -> str:
@@ -263,7 +316,7 @@ def _ask(m: Model, image: bytes, mime: str, prompt: str, timeout: float, max_tok
         }
         if max_tokens:
             payload["max_tokens"] = max_tokens
-        data = _post(m.url + "/chat/completions", payload, timeout, m.key)
+        data = _post(m.url + "/chat/completions", payload, timeout, m.key, m.direct)
         try:
             return _text(data["choices"][0]["message"].get("content"))
         except (KeyError, IndexError, TypeError) as exc:
@@ -275,7 +328,7 @@ def _ask(m: Model, image: bytes, mime: str, prompt: str, timeout: float, max_tok
     data = _post(m.url + "/api/chat", {
         "model": m.model, "stream": False, "options": options,
         "messages": [{"role": "user", "content": prompt, "images": [b64]}],
-    }, timeout, m.key)
+    }, timeout, m.key, m.direct)
     try:
         return _text(data["message"]["content"])
     except (KeyError, TypeError) as exc:

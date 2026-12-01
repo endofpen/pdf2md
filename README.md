@@ -196,6 +196,9 @@ API-Schlüssel eintragen; **Verbindung testen** schickt ein Testbild und zeigt d
 - Anlegen, ändern und testen geht nur, wenn pdf2md lokal läuft (`HOST=127.0.0.1`). Im
   Netzwerk-Betrieb sind die Modelle nur auswählbar; `VISION_SETTINGS=on` hebt das auf.
 - Denk-Abschnitte von Reasoning-Modellen (`<think>…</think>`) werden aus der Antwort entfernt.
+- **Firmen-Proxy:** pdf2md nutzt wie jedes Python-Programm den Proxy aus den Systemeinstellungen
+  bzw. `HTTPS_PROXY`. Erreicht der Proxy einen internen Server nicht (Meldung „HTTP 502 vom Proxy …,
+  nicht vom Modell-Server“), beim Modell **„Ohne Proxy verbinden“** einschalten.
 - Kommandozeile: `python -m app.cli bericht.pdf --describe-images --vision-model "Nemotron Firma"`,
   Scans per Modell lesen: `--ocr-engine vision` (oder `vision_all` für jede Seite).
 
@@ -236,6 +239,7 @@ lässt sich mit `PDF2MD_ENV=/pfad/zur/datei` angeben.
 | `VISION_MODEL` | `qwen2.5vl:7b` | Modellname |
 | `VISION_API_KEY` | – | API-Schlüssel, falls der Server einen verlangt |
 | `VISION_API` | automatisch | `openai` oder `ollama`. Ohne Angabe: `openai`, wenn ein Schlüssel gesetzt ist oder die URL auf `/v1` endet |
+| `VISION_NO_PROXY` | – | `on`: Vision-Server direkt ansprechen, ohne den Proxy aus Systemeinstellungen bzw. `HTTPS_PROXY` (in der Oberfläche: „Ohne Proxy verbinden“) |
 | `VISION_TIMEOUT` | `180` | Sekunden pro Bild |
 | `VISION_MAX_TOKENS` | – | Obergrenze der Antwortlänge (manche Gateways verlangen sie) |
 | `VISION_PROMPT` | (deutscher Standardprompt) | Eigener Prompt für Bildbeschreibungen |
