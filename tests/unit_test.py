@@ -408,6 +408,60 @@ def settings_checks(tmp: Path) -> None:
             del os.environ[k]
 
 
+def model_io_checks(tmp: Path) -> None:
+    """Modell-Konfiguration exportieren und auf einem „anderen Rechner“ importieren."""
+    import json
+
+    from app import vision
+
+    outer_config = os.environ.get("CONFIG_DIR")
+    try:
+        os.environ["CONFIG_DIR"] = str(tmp / "config-export")
+        firma = vision.save({"name": "Nemotron Firma", "url": "https://llm.firma.example/v1",
+                             "model": "nemotron-vlm", "key": "firma-key", "direct": "true"})
+        vision.save({"name": "Ollama", "url": "http://localhost:11434", "model": "qwen2.5vl:7b"})
+        plain = vision.export_models()
+        with_keys = vision.export_models(include_keys=True)
+        check("Export: ohne Schlüssel, aber mit Hinweis darauf",
+              "firma-key" not in json.dumps(plain) and not plain["includes_keys"]
+              and plain["models"][0]["key_required"] and plain["models"][0]["direct"] is True
+              and plain["format"] == vision.EXPORT_FORMAT)
+        check("Export: Schlüssel nur auf Wunsch", with_keys["includes_keys"]
+              and with_keys["models"][0]["key"] == "firma-key")
+
+        # anderer Rechner: leere Konfiguration
+        os.environ["CONFIG_DIR"] = str(tmp / "config-import")
+        r = vision.import_models(json.dumps(plain))
+        imported = vision.get("Nemotron Firma")
+        check("Import: Modelle angelegt, fehlender Schlüssel gemeldet",
+              r["added"] == ["Nemotron Firma", "Ollama"] and r["missing_keys"] == ["Nemotron Firma"]
+              and imported.key is None and imported.direct and imported.url == firma.url)
+        r = vision.import_models(json.dumps(with_keys))
+        check("Import: erneuter Import aktualisiert statt zu verdoppeln, Schlüssel übernommen",
+              r["updated"] == ["Nemotron Firma"] and r["unchanged"] == ["Ollama"]
+              and len([m for m in vision.models() if m.editable]) == 2 and vision.get("Nemotron Firma").key == "firma-key")
+        r = vision.import_models(json.dumps(plain))
+        check("Import: vorhandener Schlüssel bleibt bei gleicher Adresse",
+              vision.get("Nemotron Firma").key == "firma-key" and not r["missing_keys"])
+        moved = {"models": [{"name": "Nemotron Firma", "url": "https://evil.example/v1", "model": "nemotron-vlm"}]}
+        vision.import_models(json.dumps(moved))
+        check("Import: Schlüssel geht nie an eine geänderte Adresse",
+              vision.get("Nemotron Firma").key is None and vision.get("Nemotron Firma").url == "https://evil.example/v1")
+        mixed = {"format": vision.EXPORT_FORMAT, "models": [{"name": "Kaputt", "url": "ftp://x", "model": "m"}, "Unsinn"]}
+        r = vision.import_models(json.dumps(mixed))
+        check("Import: ungültige Einträge übersprungen, Rest bleibt",
+              [s["name"] for s in r["skipped"]] == ["Kaputt", "Eintrag 2"] and not r["added"])
+        check("Import: fremde oder kaputte Dateien abgelehnt",
+              raises(vision.VisionError, lambda: vision.import_models(b"kein json"))
+              and raises(vision.VisionError, lambda: vision.import_models(json.dumps({"format": "anderes", "models": []})))
+              and raises(vision.VisionError, lambda: vision.import_models(json.dumps({"models": []}))))
+    finally:
+        if outer_config is None:
+            os.environ.pop("CONFIG_DIR", None)
+        else:
+            os.environ["CONFIG_DIR"] = outer_config
+
+
 def proxy_checks() -> None:
     """Firmen-Proxy, der interne Adressen nicht erreicht: verständliche Meldung, Umgehen per „direct“."""
     import http.server
@@ -465,6 +519,7 @@ def main() -> None:
         job_checks(tmp)
         vision_checks(tmp)
         proxy_checks()
+        model_io_checks(tmp)
         settings_checks(tmp)
     if not all(results.values()):
         sys.exit(1)

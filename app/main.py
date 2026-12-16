@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import shutil
 import tempfile
@@ -377,6 +378,27 @@ async def vision_update(model_id: str, request: Request) -> dict:
 def vision_delete(model_id: str) -> dict:
     _vision_call(vision.delete, model_id)
     return {"ok": True}
+
+
+@app.post("/api/vision/export")
+async def vision_export(request: Request) -> Response:
+    """Modell-Konfiguration als JSON-Datei. POST (nicht GET), weil sie API-Schlüssel enthalten kann:
+    so greift der Schutz gegen Anfragen fremder Seiten."""
+    form = await _vision_form(request)
+    keys = form.get("keys", "").lower() in ("1", "true", "on", "yes")
+    data = _vision_call(vision.export_models, keys)
+    name = f"pdf2md-modelle-{time.strftime('%Y-%m-%d')}{'-mit-schluesseln' if data['includes_keys'] else ''}.json"
+    return Response(json.dumps(data, ensure_ascii=False, indent=2), media_type="application/json",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
+
+@app.post("/api/vision/import")
+async def vision_import(file: UploadFile = File(...)) -> dict:
+    raw = await file.read(vision._IMPORT_MAX_BYTES + 1)
+    result = _vision_call(vision.import_models, raw)
+    diagnostics.log.info("Modell-Konfiguration importiert: %d neu, %d aktualisiert, %d übersprungen",
+                         len(result["added"]), len(result["updated"]), len(result["skipped"]))
+    return result
 
 
 @app.post("/api/vision/test")

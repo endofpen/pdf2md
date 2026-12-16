@@ -196,6 +196,11 @@ API-Schlüssel eintragen; **Verbindung testen** schickt ein Testbild und zeigt d
 - Anlegen, ändern und testen geht nur, wenn pdf2md lokal läuft (`HOST=127.0.0.1`). Im
   Netzwerk-Betrieb sind die Modelle nur auswählbar; `VISION_SETTINGS=on` hebt das auf.
 - Denk-Abschnitte von Reasoning-Modellen (`<think>…</think>`) werden aus der Antwort entfernt.
+- **Konfiguration mitnehmen:** Im Modell-Dialog unter *Konfiguration* lassen sich alle Modelle als
+  JSON-Datei **exportieren** und auf einem anderen Rechner **importieren**. API-Schlüssel kommen nur
+  mit, wenn *API-Schlüssel mitexportieren* eingeschaltet ist (dann stehen sie im Klartext in der Datei).
+  Ohne Schlüssel erinnert der Import daran, sie nachzutragen. Gleichnamige Modelle werden aktualisiert;
+  ein vorhandener Schlüssel bleibt, solange die Adresse gleich bleibt.
 - **Firmen-Proxy:** pdf2md nutzt wie jedes Python-Programm den Proxy aus den Systemeinstellungen
   bzw. `HTTPS_PROXY`. Erreicht der Proxy einen internen Server nicht (Meldung „HTTP 502 vom Proxy …,
   nicht vom Modell-Server“), beim Modell **„Ohne Proxy verbinden“** einschalten.

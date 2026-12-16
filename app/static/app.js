@@ -835,7 +835,52 @@ function renderModelList() {
       <span class="m-name"><span>Neues Modell</span></span><span class="m-source">noch nicht gespeichert</span></button></li>`);
   }
   $("#model-new").hidden = !models.editable;
+  $("#model-io").hidden = !models.editable;
 }
+
+// ---- Konfiguration exportieren / importieren
+$("#models-export").onclick = async () => {
+  const withKeys = $("#export-keys").checked;
+  if (withKeys && !confirm("Die Datei enthält dann alle API-Schlüssel im Klartext. Nur an sicheren Orten speichern und nicht weitergeben. Fortfahren?")) return;
+  const fd = new FormData();
+  fd.append("keys", String(withKeys));
+  try {
+    const res = await fetch("api/vision/export", { method: "POST", body: fd });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || res.statusText);
+    const name = (res.headers.get("content-disposition") || "").match(/filename="([^"]+)"/)?.[1] || "pdf2md-modelle.json";
+    const url = URL.createObjectURL(await res.blob());
+    const a = Object.assign(document.createElement("a"), { href: url, download: name });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast(withKeys ? "Exportiert (mit API-Schlüsseln)" : "Exportiert (ohne API-Schlüssel)");
+  } catch (err) { setModelNote(err.message, true); }
+};
+
+$("#models-import").onclick = () => { if (confirmDiscard()) $("#models-import-file").click(); };
+$("#models-import-file").onchange = async e => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  const fd = new FormData();
+  fd.append("file", file);
+  try {
+    const r = await api("api/vision/import", { method: "POST", body: fd });
+    const lines = [];
+    if (r.added.length) lines.push(`Neu: ${r.added.join(", ")}`);
+    if (r.updated.length) lines.push(`Aktualisiert: ${r.updated.join(", ")}`);
+    if (r.unchanged.length) lines.push(`Unverändert: ${r.unchanged.join(", ")}`);
+    if (r.skipped.length) lines.push(`Übersprungen: ${r.skipped.map(s => `${s.name} (${s.reason})`).join("; ")}`);
+    if (r.missing_keys.length) lines.push(`API-Schlüssel fehlt noch bei: ${r.missing_keys.join(", ")}. Bitte beim Modell eintragen.`);
+    await loadModels();
+    const first = [...r.missing_keys, ...r.added, ...r.updated][0];
+    modelDirty = false;
+    showModel(models.models.find(m => m.name === first) || currentModel && models.models.find(m => m.id === currentModel.id) || models.models[0] || null);
+    setModelNote(lines.join("\n") || "Die Datei enthielt keine Änderungen.", r.skipped.length > 0 && !r.added.length && !r.updated.length);
+    toast("Import abgeschlossen");
+  } catch (err) { setModelNote(err.message, true); }
+};
 
 function showModel(m, keepProbe = false) {
   currentModel = m;

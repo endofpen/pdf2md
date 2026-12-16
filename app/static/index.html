@@ -349,6 +349,13 @@
       <nav class="model-list" aria-label="Modelle">
         <ul id="model-list"></ul>
         <button type="button" class="btn sm" id="model-new"><svg class="ic"><use href="#i-plus"/></svg>Neues Modell</button>
+        <div class="model-io" id="model-io">
+          <span class="model-io-title">Konfiguration</span>
+          <button type="button" class="btn sm" id="models-export"><svg class="ic"><use href="#i-download"/></svg>Exportieren</button>
+          <button type="button" class="btn sm" id="models-import"><svg class="ic"><use href="#i-upload"/></svg>Importieren</button>
+          <input type="file" id="models-import-file" accept=".json,application/json" hidden>
+          <label class="switch small"><input type="checkbox" id="export-keys"><span class="track"></span><span>API-Schlüssel mitexportieren<small>Stehen dann im Klartext in der Datei</small></span></label>
+        </div>
       </nav>
       <form id="model-form" class="model-form" novalidate autocomplete="off">
         <p id="model-note" class="model-note" hidden></p>

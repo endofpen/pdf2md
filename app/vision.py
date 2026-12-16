@@ -213,6 +213,98 @@ def delete(model_id: str) -> None:
         _write_saved([m for m in saved if m.id != model_id])
 
 
+# ------------------------------------------------------------------ Export / Import
+EXPORT_FORMAT = "pdf2md-vision-models"
+_IMPORT_MAX_BYTES = 1_000_000
+_IMPORT_MAX_MODELS = 200
+
+
+def export_models(include_keys: bool = False) -> dict:
+    """Alle Modelle als übertragbare Konfiguration. API-Schlüssel nur auf ausdrücklichen Wunsch;
+    sonst steht bei Modellen mit Schlüssel ``key_required``, damit der Import daran erinnert.
+    Das Modell aus pdf2md.env wird wie ein normales Modell exportiert, die bloße Voreinstellung
+    (lokales Ollama ohne Angaben) nicht."""
+    _check_editable()
+    from . import __version__
+
+    entries = []
+    for m in models():
+        if m.id == ENV_ID and not _env_configured():
+            continue
+        entry = {"name": m.name if m.editable else m.model, "url": m.url, "model": m.model,
+                 "api": m.api, "direct": m.direct}
+        if m.key and include_keys:
+            entry["key"] = m.key
+        elif m.key:
+            entry["key_required"] = True
+        entries.append(entry)
+    return {
+        "format": EXPORT_FORMAT,
+        "version": 1,
+        "app": f"pdf2md {__version__}",
+        "exported": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "includes_keys": any("key" in e for e in entries),
+        "models": entries,
+    }
+
+
+def import_models(raw: bytes | str) -> dict:
+    """Modelle aus einer Exportdatei übernehmen. Gleicher Name (ohne Groß/klein) = aktualisieren,
+    sonst neu anlegen. Ein gespeicherter Schlüssel bleibt, wenn die Datei keinen enthält und die
+    Adresse gleich bleibt; an eine geänderte Adresse wird er nie weitergegeben.
+
+    Ergebnis: Namen je Kategorie ``added``, ``updated``, ``unchanged``, ``missing_keys`` und
+    ``skipped`` (Liste mit ``name`` und ``reason``)."""
+    _check_editable()
+    if isinstance(raw, str):
+        raw = raw.encode("utf-8")
+    if len(raw) > _IMPORT_MAX_BYTES:
+        raise VisionError("Die Datei ist zu groß für eine Modell-Konfiguration.")
+    try:
+        data = json.loads(raw.decode("utf-8-sig"))
+    except (UnicodeDecodeError, ValueError):
+        raise VisionError("Die Datei ist kein gültiges JSON. Bitte eine mit pdf2md exportierte Datei wählen.")
+    if isinstance(data, dict) and data.get("format") not in (None, EXPORT_FORMAT):
+        raise VisionError("Die Datei ist keine pdf2md-Modell-Konfiguration.")
+    entries = data.get("models") if isinstance(data, dict) else data
+    if not isinstance(entries, list) or not entries:
+        raise VisionError("Die Datei enthält keine Modelle.")
+    if len(entries) > _IMPORT_MAX_MODELS:
+        raise VisionError(f"Die Datei enthält mehr als {_IMPORT_MAX_MODELS} Modelle.")
+
+    result: dict = {"added": [], "updated": [], "unchanged": [], "missing_keys": [], "skipped": []}
+    with _LOCK:
+        saved = _load_saved()
+        for i, entry in enumerate(entries, 1):
+            label = str(entry.get("name") or entry.get("model") or f"Eintrag {i}") if isinstance(entry, dict) else f"Eintrag {i}"
+            if not isinstance(entry, dict):
+                result["skipped"].append({"name": label, "reason": "kein gültiger Eintrag"})
+                continue
+            fields = {k: entry.get(k) for k in ("name", "url", "model", "api")}
+            fields["direct"] = "true" if entry.get("direct") is True or str(entry.get("direct")).lower() == "true" else ""
+            try:
+                new = _clean({**fields, "key": entry.get("key")}, None)
+            except VisionError as exc:
+                result["skipped"].append({"name": label, "reason": str(exc)})
+                continue
+            current = next((m for m in saved if m.name.lower() == new.name.lower()), None)
+            key = new.key or (current.key if current and current.url == new.url else None)
+            new = Model(**{**asdict(new), "id": current.id if current else new.id, "key": key})
+            if entry.get("key_required") and not key:
+                result["missing_keys"].append(new.name)
+            if current is None:
+                saved.append(new)
+                result["added"].append(new.name)
+            elif current == new:
+                result["unchanged"].append(new.name)
+            else:
+                saved = [new if m.id == current.id else m for m in saved]
+                result["updated"].append(new.name)
+        if result["added"] or result["updated"]:
+            _write_saved(saved)
+    return result
+
+
 # ------------------------------------------------------------------ Aufruf
 def _settings() -> dict:
     max_tokens = os.getenv("VISION_MAX_TOKENS", "").strip()
